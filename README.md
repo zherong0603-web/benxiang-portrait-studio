@@ -34,3 +34,7 @@ The HTTP suite builds the Worker, creates temporary local D1/R2 stores, and exer
 | 哪些结论可以由回归检查支持？ | `scripts/product/`；本版使用合成素材和中性配方，不能用于评估真实提示词、真人相似度或线上交易。 |
 
 维护者在同一 GitHub 账号下提供单独的私有审计仓。具备访问权限的审查者从私有仓的 `AUDIT_START.md` 开始核对真实配方和验证记录。
+
+## V2 受邀试用
+
+[阅读 V2 后台、邀请码与用户流程源码](review/v2/README.md)（独立阅读快照）。

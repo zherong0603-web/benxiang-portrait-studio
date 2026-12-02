@@ -1,0 +1,16 @@
+# 本相 V2 受邀试用代码导读
+
+本目录供豆包和其他阅读者分析源码。包含本相 V2 的访客页面、管理后台、邀请码相关接口和测试源码。它保留原目录结构，作为阅读快照存放，独立于仓库根目录可运行的公开工程。图片、生产配置、内部摄影配方及对应编译模块均不在快照内。
+
+## 先读两条操作路径
+
+| 谁在用 | 怎么走 | 源码起点 |
+| --- | --- | --- |
+| 管理员 | 输入账号密码 → 发邀请码 → 查看领取和次数 → 改额度或停用 | [后台页面](app/experience-v2/admin/page.tsx) · [发码与账号管理](app/api/invite-pilot/admin/route.ts) · [管理员会话](lib/portrait-v2/invite-admin-session.ts) |
+| 受邀朋友 | 看样片 → 邀请码注册 → 挑风格上传 → 生成 → 查看与下载 | [注册页面](app/experience-v2/invite/page.tsx) · [访客认证](app/api/invite-pilot/auth/route.ts) · [创作界面](components/portrait-v2/experience.tsx) · [作品库](app/experience-v2/works/page.tsx) |
+
+[邀请码和账号流程](lib/portrait-v2/invite-pilot.ts)用于理解邀请状态和额度关系。[分享地址规则](lib/portrait-v2/invite-sharing.ts)用于理解为什么本机测试码不应发给朋友。[数据表](drizzle/0004_invite_pilot.sql)用于理解邀请码、领取账号和用量之间的关系。生成与私密下载的公共工程入口见[仓库首页](../../README.md)。
+
+## 可以发给豆包的问题
+
+> 请先读本页和表中链接，用运营能听懂的话解释。1. 我从哪里发码、查用量、加次数？2. 朋友怎么注册并完成照片下载，哪个步骤最容易卡？3. 按当前源码和已有验证，优先改哪一件事？每条判断给对应文件链接。源码能说明流程如何实现，正式站和微信真机状态需要实测证据。
