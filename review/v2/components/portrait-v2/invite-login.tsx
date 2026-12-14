@@ -1,5 +1,7 @@
 'use client';
 
+import { useInteractive } from './use-interactive';
+
 import { browserSupportsWebAuthn, startAuthentication, startRegistration, type PublicKeyCredentialCreationOptionsJSON, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import { useState, type FormEvent } from 'react';
 
@@ -12,8 +14,10 @@ async function authenticate<T = { ok: true }>(action: string, values: Record<str
   return reply;
 }
 
-export default function InviteLogin({ signedIn, destination, inWeChat }: { signedIn: boolean; destination: string; inWeChat: boolean }) {
+export default function InviteLogin({ initialLogin = false, signedIn, destination, inWeChat }: { initialLogin?: boolean; signedIn: boolean; destination: string; inWeChat: boolean }) {
   const [busy, setBusy] = useState(false);
+  const interactive = useInteractive();
+  const [login, setLogin] = useState(initialLogin);
   const [notice, setNotice] = useState('');
   const [loginNotice, setLoginNotice] = useState(false);
   const [usePasskey, setUsePasskey] = useState(false);
@@ -76,30 +80,34 @@ export default function InviteLogin({ signedIn, destination, inWeChat }: { signe
     {signedIn && alert}
     {signedIn ? <div className="bx2-pilot-actions">
       <a className="bx2-primary" href={destination}>继续创作</a>
-      <button className="bx2-secondary" disabled={busy} onClick={() => void run('logout')}>退出登录</button>
-      <button className="bx2-secondary" disabled={busy} onClick={() => void deletePhotos()}>删除我的照片和作品</button>
-    </div> : <div className="bx2-pilot-columns">
-      <form method="post" action="/api/invite-pilot/auth" className="bx2-pane bx2-pilot-form" onSubmit={submit(usePasskey ? 'register' : 'password-register')}>
-        <h2>用邀请码注册</h2>
-        <label>邀请码<input name="code" required autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={24} /></label>
-        <label>账号名<input name="handle" required autoComplete="username" autoCapitalize="none" spellCheck={false} minLength={3} maxLength={24} /></label>
+      <button className="bx2-secondary" disabled={!interactive || busy} onClick={() => void run('logout')}>退出登录</button>
+      <button className="bx2-secondary" disabled={!interactive || busy} onClick={() => void deletePhotos()}>删除我的照片和作品</button>
+    </div> : <div className="bx2-access-panel">
+      <div className="bx2-modes" role="group" aria-label="账号入口">
+        {['邀请码注册','账号登录'].map((label,index) => <button key={label} type="button" disabled={!interactive || busy}
+          aria-pressed={login === !!index} onClick={() => { setLogin(!!index); setNotice(''); }}>{label}</button>)}
+      </div>
+      <form hidden={login} method="post" action="/api/invite-pilot/auth" className="bx2-pane bx2-pilot-form" onSubmit={submit(usePasskey ? 'register' : 'password-register')}>
+
+        <label>邀请码<input disabled={!interactive} name="code" required autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={24} /></label>
+        <label>账号名<input disabled={!interactive} name="handle" required autoComplete="username" autoCapitalize="none" spellCheck={false} minLength={3} maxLength={24} /></label>
         <p className="bx2-caption">账号名用 3 到 24 位字母或数字，也可以在中间或结尾加短横线、下划线。</p>
         {usePasskey
           ? <p>请按设备提示保存通行密钥。</p>
-          : <label>设置密码<input name="password" type="password" required minLength={12} maxLength={128} autoComplete="new-password" placeholder="12 到 128 个字符" /></label>}
+          : <label>设置密码<input disabled={!interactive} name="password" type="password" required minLength={12} maxLength={128} autoComplete="new-password" placeholder="12 到 128 个字符" /></label>}
         {!loginNotice && alert}
-        <button className="bx2-primary" disabled={busy} type="submit">注册并登录</button>
-        <button className="bx2-secondary" disabled={busy} type="button" onClick={() => { setUsePasskey(!usePasskey); setNotice(''); }}>
+        <button className="bx2-primary" disabled={!interactive || busy} type="submit">注册并登录</button>
+        <button className="bx2-secondary" disabled={!interactive || busy} type="button" onClick={() => { setUsePasskey(!usePasskey); setNotice(''); }}>
           {usePasskey ? '改用密码注册' : '改用通行密钥注册'}
         </button>
       </form>
-      <form method="post" action="/api/invite-pilot/auth" className="bx2-pane bx2-pilot-form" onSubmit={submit('password-login')}>
-        <h2>已有本相账号</h2>
-        <label>登录账号<input name="handle" required autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={24} /></label>
-        <label>密码<input name="password" type="password" required maxLength={128} autoComplete="current-password" /></label>
+      <form hidden={!login} method="post" action="/api/invite-pilot/auth" className="bx2-pane bx2-pilot-form" onSubmit={submit('password-login')}>
+
+        <label>登录账号<input disabled={!interactive} name="handle" required autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={24} /></label>
+        <label>密码<input disabled={!interactive} name="password" type="password" required maxLength={128} autoComplete="current-password" /></label>
         {loginNotice && alert}
-        <button className="bx2-primary" disabled={busy} type="submit">登录</button>
-        <button className="bx2-secondary" type="button" disabled={busy} onClick={() => void run('login')}>用通行密钥登录</button>
+        <button className="bx2-primary" disabled={!interactive || busy} type="submit">登录</button>
+        <button className="bx2-secondary" type="button" disabled={!interactive || busy} onClick={() => void run('login')}>用通行密钥登录</button>
       </form>
     </div>}
   </>;

@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
 import { styleIds, type Stage, type StyleId, type Theme, type V2Style } from '@/lib/portrait-v2/contract';
-import { GallerySample } from './gallery-sample';
+
 import gallery from '@/lib/portrait-v2/portrait-gallery.json';
 import './portrait-v2.css';
+import './studio.css';
 
 const home = '/experience-v2';
 type ProgressStep = Stage | 'result';
@@ -13,13 +14,13 @@ const steps: { key: ProgressStep; label: string }[] = [
 
 export function Frame({ theme, children, step, design, demo, pilot, works, publicLanding, guest, admin, localInvitePreview }: { theme: Theme; children: ReactNode; step?: ProgressStep; design: boolean; demo: boolean; pilot?: boolean; works?: boolean; publicLanding?: boolean; guest?: boolean; admin?: boolean; localInvitePreview?: boolean }) {
   const brandHref = admin ? '/experience-v2/admin' : publicLanding || guest || pilot ? '/' : design ? home + '/design/' + theme : home;
-  return <div className={publicLanding ? "bx2 bx2-editorial" : "bx2"} data-theme={theme}>
+  return <div className={publicLanding || guest || (pilot && !admin) ? "bx2 bx2-studio" : "bx2"} data-theme={theme}>
     <a className="bx2-skip" href="#bx2-main">跳至主要内容</a>
     {localInvitePreview && <p className="bx2-ribbon">仅供本机测试 · 正式站无法使用这里发出的邀请码</p>}
     {(design || demo) && <div className="bx2-ribbon">{design ? '设计预览 · 仅展示交互，不连接生成服务' : '本地体验 · 合成测试，不会真实生成或扣费'}</div>}
     <header className="bx2-mast bx2-wrap">
-      <a className="bx2-brand" href={brandHref} aria-label="本相肖像工作室首页" translate="no"><span className="bx2-mark" aria-hidden="true">本相</span><span>肖像工作室</span></a>
-      {publicLanding ? <nav aria-label="工作室导航"><a className="bx2-nav" href="/experience-v2/invite">登录</a></nav>
+      <a className="bx2-brand" href={brandHref} aria-label="本相肖像工作室首页" translate="no">{(publicLanding || guest || (pilot && !admin)) && <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true" fill="none" stroke="var(--accent)" strokeWidth="2.5"><path d="M2 10V2h8m8 0h8v8m0 8v8h-8m-8 0H2v-8"/><circle cx="14" cy="14" r="6" fill="var(--accent)" /></svg>}<span className="bx2-mark" aria-hidden="true">本相</span><span>肖像工作室</span></a>
+      {publicLanding && !pilot ? <nav aria-label="工作室导航"><a className="bx2-nav" href="/experience-v2/invite?mode=login">登录</a><a className="bx2-secondary" href="/experience-v2/invite">我有邀请码</a></nav>
         : guest ? <nav aria-label="工作室导航"><a className="bx2-nav" href="/#new-samples">看样片</a></nav>
         : !design && !admin && <nav aria-label="工作室导航"><a className="bx2-nav" href={works ? home : home + '/works'}>{works ? '开始创作' : '我的作品'}</a>{pilot && <a className="bx2-nav bx2-pilot-account" href="/experience-v2/invite">我的账号</a>}</nav>}
       {design && <span className="bx2-track">{theme === 'studio' ? '影棚精选' : '作品选样'}</span>}
@@ -40,28 +41,15 @@ export function Portrait({ style, priority = false, decorative = false }: { styl
   return <img src={style.image} alt={decorative ? '' : style.name + '风格示范'} width={1344} height={1792} loading={priority ? 'eager' : 'lazy'} fetchPriority={priority ? 'high' : undefined} />;
 }
 
-export function PortraitGallery({ publicLanding = false, styles = [] }: { publicLanding?: boolean; styles?: V2Style[] } = {}) {
-  const references = gallery.filter(sample => !styles.some(style => style.image === sample.path)).map(sample => ({...sample, href:''}));
-  const samples = publicLanding ? [...styles.map(style => ({
-    path: style.image, title: style.name, group: style.audience === 'male' ? '男' : '女',
-    href: '/experience-v2?style=' + style.id,
-  })), ...references] : references;
-  return <section className={publicLanding ? "bx2-index bx2-gallery bx2-public-gallery" : "bx2-index bx2-gallery"} id="new-samples" aria-labelledby="bx2-gallery-title">
-    <h2 id="bx2-gallery-title">{publicLanding ? '职场肖像样片' : '新增肖像样片'}</h2>
-    <p className="bx2-caption">{publicLanding
-      ? styles.length + ' 款可拍，另有 ' + references.length + ' 张仅供欣赏。点照片看大图。'
-      : '这些样片供参考。开始创作可从下方六款风格中选择。'}</p>
-    {publicLanding && <nav className="bx2-gallery-jump" aria-label="样片分类">
-      <a href="#portrait-gallery-men">男士肖像</a><a href="#portrait-gallery-women">女士肖像</a>
-    </nav>}
-    {['男', '女'].map((group) => <div key={group} className="bx2-gallery-group"
-      id={publicLanding ? (group === '男' ? 'portrait-gallery-men' : 'portrait-gallery-women') : undefined}>
+export function PortraitGallery() {
+  return <section className="bx2-index bx2-gallery" id="new-samples" aria-labelledby="bx2-gallery-title">
+    <h2 id="bx2-gallery-title">新增肖像样片</h2>
+    <p className="bx2-caption">这些样片供参考。开始创作可从下方六款风格中选择。</p>
+    {['男', '女'].map(group => <div key={group} className="bx2-gallery-group">
       <h3>{group}士肖像</h3>
-      <div className="bx2-index-grid">{samples.filter((sample) => sample.group === group).map((sample) => <figure key={sample.path}>
-        {publicLanding ? <GallerySample href={sample.href} path={sample.path} title={sample.title} /> : <>
-          <img src={sample.path} alt={sample.title + '肖像示范'} width={1344} height={1792} loading="lazy" />
-          <figcaption>{sample.title}</figcaption>
-        </>}
+      <div className="bx2-index-grid">{gallery.filter(sample => sample.group === group).map(sample => <figure key={sample.path}>
+        <img src={sample.path} alt={sample.title + '肖像示范'} width={1344} height={1792} loading="lazy" />
+        <figcaption>{sample.title}</figcaption>
       </figure>)}</div>
     </div>)}
   </section>;

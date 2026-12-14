@@ -1,5 +1,7 @@
 'use client';
 
+import { useInteractive } from './use-interactive';
+
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { GenerationCapability } from '@/lib/creation-contract';
 import {
@@ -103,6 +105,7 @@ export default function PortraitV2(props: Props) {
   const [fileError, setFileError] = useState('');
   const [requiresLogin, setRequiresLogin] = useState(false);
   const [lockedAttempt, setLockedAttempt] = useState(false);
+  const interactive = useInteractive();
   const pendingJSON = useSyncExternalStore(observeStorage, () => read(draftStore), () => null);
   const pending = useMemo(() => pendingDraft(pendingJSON), [pendingJSON]);
   const [vote, setVote] = useState<{
@@ -403,12 +406,12 @@ export default function PortraitV2(props: Props) {
       <StageTitle title="选一个摄影风格">每次只创作一张。样片展示风格，与上传的本人照片分开。</StageTitle>
       <div className="bx2-filters" role="group" aria-label="风格筛选">
         {([['all', pilot ? '全部 ' + styles.length + ' 款' : '全部六款'], ['female', '女款示范'], ['male', '男款示范']] as const).map(([key, label]) =>
-          <button type="button" key={key} aria-pressed={filter === key} onClick={() => {
+          <button disabled={pilot && !interactive} type="button" key={key} aria-pressed={filter === key} onClick={() => {
             setFilter(key);
             if (key !== 'all' && currentStyle?.audience !== key) setSelected(null);
           }}>{label}</button>)}
       </div>
-      <fieldset className="bx2-fieldset"><legend className="sr-only">选择一款</legend><StyleChoice styles={styles.filter((item) => filter === 'all' || item.audience === filter)} selected={selected} onSelect={setSelected} /></fieldset>
+      <fieldset disabled={pilot && !interactive} className="bx2-fieldset"><legend className="sr-only">选择一款</legend><StyleChoice styles={styles.filter((item) => filter === 'all' || item.audience === filter)} selected={selected} onSelect={setSelected} /></fieldset>
       <div className="bx2-actions">{pilot ? <a href="/" className="bx2-back">返回首页</a> : <button type="button" className="bx2-back" onClick={() => move('home')}>返回首页</button>}<p>{selected ? '已选：' + styles.find((item) => item.id === selected)?.name : '请选择一款'}</p><button type="button" className="bx2-primary" disabled={!selected || !!pending} onClick={() => move('upload')}>继续上传</button></div></>}
     </section>}
     {step === 'upload' && <section className={pilot ? "bx2-flow bx2-upload-studio" : "bx2-flow"}>

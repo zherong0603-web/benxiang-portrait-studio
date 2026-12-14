@@ -1,12 +1,15 @@
 'use client';
 
+import { useInteractive } from './use-interactive';
+
 import { useRef } from 'react';
 
 export function GallerySample({ path, title, href }: { href: string; path: string; title: string }) {
+  const interactive = useInteractive();
   const preview = useRef<HTMLDialogElement>(null);
 
   return <>
-    <button type="button" className="bx2-gallery-open" aria-label={'放大看' + title}
+    <button disabled={!interactive} type="button" className="bx2-gallery-open" aria-label={'放大看' + title}
       onClick={() => preview.current?.showModal()}>
       <img src={path} alt={title + '肖像示范'} width={1344} height={1792} loading="lazy" />
       <span>{title}</span>
