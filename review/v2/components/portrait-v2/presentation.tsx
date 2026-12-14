@@ -41,14 +41,15 @@ export function Portrait({ style, priority = false, decorative = false }: { styl
 }
 
 export function PortraitGallery({ publicLanding = false, styles = [] }: { publicLanding?: boolean; styles?: V2Style[] } = {}) {
-  const samples = publicLanding ? styles.map(style => ({
+  const references = gallery.filter(sample => !styles.some(style => style.image === sample.path)).map(sample => ({...sample, href:''}));
+  const samples = publicLanding ? [...styles.map(style => ({
     path: style.image, title: style.name, group: style.audience === 'male' ? '男' : '女',
     href: '/experience-v2?style=' + style.id,
-  })) : gallery.map(sample => ({ ...sample, href: '' }));
+  })), ...references] : references;
   return <section className={publicLanding ? "bx2-index bx2-gallery bx2-public-gallery" : "bx2-index bx2-gallery"} id="new-samples" aria-labelledby="bx2-gallery-title">
     <h2 id="bx2-gallery-title">{publicLanding ? '职场肖像样片' : '新增肖像样片'}</h2>
     <p className="bx2-caption">{publicLanding
-      ? '共 ' + styles.length + ' 款。点照片看大图，选好后拍同款。'
+      ? styles.length + ' 款可拍，另有 ' + references.length + ' 张仅供欣赏。点照片看大图。'
       : '这些样片供参考。开始创作可从下方六款风格中选择。'}</p>
     {publicLanding && <nav className="bx2-gallery-jump" aria-label="样片分类">
       <a href="#portrait-gallery-men">男士肖像</a><a href="#portrait-gallery-women">女士肖像</a>

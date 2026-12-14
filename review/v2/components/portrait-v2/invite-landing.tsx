@@ -2,7 +2,7 @@ import type { V2Style } from '@/lib/portrait-v2/contract';
 import { Frame, Portrait, PortraitGallery } from './presentation';
 
 export default function InviteLanding({ styles }: { styles: V2Style[] }) {
-  const covers = ['M14','03A'].map((id,index) =>
+  const covers = ['M03','F02'].map((id,index) =>
     styles.find(style => style.id === id) ?? styles.find(style => style.audience === (index ? 'female' : 'male')));
   return <Frame theme="studio" design={false} demo={false} publicLanding>
     <section className="bx2-invite-hero" aria-labelledby="bx2-invite-title">
@@ -16,7 +16,7 @@ export default function InviteLanding({ styles }: { styles: V2Style[] }) {
       </div>
       <div className="bx2-invite-copy">
         <h1 id="bx2-invite-title">一张能换上的<br />职场头像</h1>
-        <p className="bx2-intro">挑一张喜欢的样片，上传正面照，拍一张自己的。</p>
+        <p className="bx2-intro">选择标有「拍同款」的样片，上传一张正面照。</p>
         <div className="bx2-invite-links">
           <a className="bx2-primary" href="#new-samples">看全部样片</a>
           <a className="bx2-nav" href="/experience-v2/invite">我有邀请码</a>
