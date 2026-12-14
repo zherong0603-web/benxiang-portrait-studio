@@ -2,14 +2,14 @@
 
 import { useState, type FormEvent } from 'react';
 import type { GenerationBudget } from '@/lib/creation-contract';
-import type { PilotAccountSummary, PilotCodeSummary } from '@/lib/portrait-v2/invite-admin';
+import type { PilotAccountSummary, PilotCodeSummary, PilotWeek } from '@/lib/portrait-v2/invite-admin';
 import { pilotInvitePath } from '@/lib/portrait-v2/invite-sharing';
 
 const endpoint = '/api/invite-pilot/admin';
 
 const when = (value: number) => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
 const yuan = (value: number) => '¥' + (value / 1000000).toFixed(2);
-type Overview = { accounts: PilotAccountSummary[]; codes: PilotCodeSummary[]; budget?: GenerationBudget };
+type Overview = { accounts: PilotAccountSummary[]; codes: PilotCodeSummary[]; week: PilotWeek; budget?: GenerationBudget };
 
 async function read<T>(response: Response) {
   const result = await response.json() as T & { error?: string };
@@ -17,8 +17,23 @@ async function read<T>(response: Response) {
   return result;
 }
 
-export default function InviteAdmin({ initial, shareUrl }: { initial: Overview; shareUrl: string | null }) {
+function accountProgress(row: PilotAccountSummary) {
+  if (row.saved) return '已保存 ' + row.saved + ' 张' + (row.used > row.saved ? '，另有 ' + (row.used - row.saved) + ' 次待核对' : '');
+  if (row.used) return '有用量，暂未见成片';
+  if (row.created) return '已建单，暂未见用量';
+  return row.uploaded ? '已上传，暂未见创作' : '已注册，暂未见上传';
+}
+function votes(liked: number, unliked: number, saved: number) {
+  const total = liked + unliked;
+  if (!total) return '暂无评价';
+  return '像我 ' + liked + '/' + total + '，不像我 ' + unliked + '，未评价 ' + (saved - total);
+}
+
+export default function InviteAdmin({ initial, shareUrl, styleNames }: {
+  initial: Overview; shareUrl: string | null; styleNames: Record<string, string>;
+}) {
   const [overview, setOverview] = useState(initial);
+  const { week } = overview;
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState('');
   const [accountStatus, setAccountStatus] = useState('all');
@@ -83,6 +98,13 @@ export default function InviteAdmin({ initial, shareUrl }: { initial: Overview; 
         <h2 id="invite-users-heading">账号与用量</h2>
         <a className="bx2-primary" href="#invite-create-heading">发邀请码</a>
       </div>
+      <details>
+        <summary>近 7 天 · 新增 {week.newAccounts} 个账号，保存 {week.saved} 张，{votes(week.liked, week.unliked, week.saved)}</summary>
+        <p className="bx2-caption">截至 {when(week.until)}。按仍在库的成片统计，每张只计一次。未评价的照片不计入像我比例。</p>
+        {week.styles.map(style => <p className="bx2-caption" key={style.styleId}>
+          {styleNames[style.styleId] ?? '历史款'} · {style.saved} 张 · {votes(style.liked, style.unliked, style.saved)} · {style.reviewers} 个账号评价，其中 {style.negativeReviewers} 个选过不像我
+        </p>)}
+      </details>
       <div className="bx2-admin-filters">
         <label>账号<input type="search" placeholder="搜索账号名" value={query} onChange={event => setQuery(event.target.value)} /></label>
         <label>账号状态<select aria-label="账号状态" value={accountStatus} onChange={event => setAccountStatus(event.target.value)}>
@@ -96,12 +118,14 @@ export default function InviteAdmin({ initial, shareUrl }: { initial: Overview; 
       {!matchingAccounts.length ? <p role="status">{overview.accounts.length ? '没有符合条件的账号。' : '还没有注册账号。'}</p> : <div className="bx2-table-scroll">
         <table className="bx2-pilot-table" role="table">
           <caption className="sr-only">试用账号和生图用量</caption>
-          <thead role="rowgroup"><tr role="row"><th scope="col">账号</th><th scope="col">状态</th><th scope="col">个人剩余次数</th><th scope="col">已保存</th><th scope="col">操作</th></tr></thead>
+          <thead role="rowgroup"><tr role="row"><th scope="col">账号</th><th scope="col">状态</th><th scope="col">个人剩余次数</th><th scope="col">进度与评价</th><th scope="col">操作</th></tr></thead>
           <tbody role="rowgroup">{matchingAccounts.map(account => <tr key={account.id} role="row">
             <th scope="row" role="rowheader">{account.handle}</th>
             <td role="cell"><span className="bx2-pilot-field" aria-hidden="true">状态</span><span className="bx2-admin-status" data-enabled={Boolean(account.enabled)}>{account.enabled ? '启用' : '停用'}</span></td>
-            <td role="cell"><span className="bx2-pilot-field" aria-hidden="true">个人剩余次数</span>{Math.max(0, account.quota - account.used)} 张 <small>已用 {account.used} 张</small></td>
-            <td role="cell"><span className="bx2-pilot-field" aria-hidden="true">已保存</span>{account.saved} 张</td>
+            <td role="cell"><span className="bx2-pilot-field" aria-hidden="true">个人剩余次数</span>{Math.max(0, account.quota - account.used)} 次 <small>已占用 {account.used} 次</small></td>
+            <td role="cell"><span className="bx2-pilot-field" aria-hidden="true">进度与评价</span>
+              <div>{accountProgress(account)}{account.saved > 0 && <small>{votes(account.liked, account.unliked, account.saved)}</small>}</div>
+            </td>
             <td role="cell" className="bx2-pilot-controls">
               <details>
                 <summary>查看与管理</summary>
@@ -142,7 +166,7 @@ export default function InviteAdmin({ initial, shareUrl }: { initial: Overview; 
         const account = code.account ? accountsByHandle.get(code.account) : undefined;
         return <li key={code.id}>
           <span>{code.account ? '已用于 ' + code.account : code.revokedAt ? '已撤销' : '未使用'} · 发码时 {code.quota} 张 · 有效期至 {when(code.expiresAt)}
-            {account && <> · 已用 {account.used} 次 · 剩余 {Math.max(0, account.quota - account.used)} 次</>}
+            {account && <> · 已占用 {account.used} 次 · 剩余 {Math.max(0, account.quota - account.used)} 次</>}
           </span>
           {!code.account && !code.revokedAt && <button type="button" className="bx2-secondary" disabled={busy}
             onClick={() => void update('revoke', { id: code.id })}>撤销邀请码</button>}

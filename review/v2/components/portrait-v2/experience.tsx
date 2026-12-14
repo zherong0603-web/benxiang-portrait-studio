@@ -10,6 +10,16 @@ import { makePrototype } from '@/lib/portrait-v2/prototype';
 import { makePortraitGateway, savePortraitDownload } from '@/lib/portrait-v2/gateway';
 import { Frame, Home, Portrait, StageTitle, StyleChoice } from './presentation';
 
+async function requestFeedback(url: string, signal: AbortSignal, init?: RequestInit): Promise<V2Decision | null> {
+  const response = await fetch(url, { ...init, cache: 'no-store', signal });
+  if (response.status === 401) throw new GatewayError(401, '登录已过期。请重新登录查看这张作品。');
+  const reply: unknown = response.ok ? await response.json() : null;
+  if (!reply || typeof reply !== 'object' || !('decision' in reply)) throw new Error();
+  const value = reply.decision;
+  if (value === 'like' || value === 'unlike' || (value === null && !init)) return value;
+  throw new Error();
+}
+
 const acceptedTypes = 'image/jpeg,image/png,image/webp';
 const statusCopy = {
   ready: { title: '未开始', text: '创作要求已经保存。只有你确认费用并点击生成，才会处理这张照片。' },
@@ -93,6 +103,9 @@ export default function PortraitV2(props: Props) {
   const [lockedAttempt, setLockedAttempt] = useState(false);
   const pendingJSON = useSyncExternalStore(observeStorage, () => read(draftStore), () => null);
   const pending = useMemo(() => pendingDraft(pendingJSON), [pendingJSON]);
+  const [vote, setVote] = useState<{
+    key: string; decision: V2Decision | null; state: 'ready' | 'sending' | 'error';
+  } | null>(null);
   const [prototypeFeedback, setPrototypeFeedback] = useState<V2Decision | null>(null);
   const [notice, setNotice] = useState('');
   const [retryCheck, setRetryCheck] = useState<{ asset: string; status: 'available' | 'unavailable' | 'unknown' } | null>(null);
@@ -103,8 +116,10 @@ export default function PortraitV2(props: Props) {
   const assetId = creation?.id === startSessionId ? startAssetId : null;
   const result = assetId ? creation?.results.find((entry) => entry.id === assetId) : creation?.results[0];
   const feedbackKey = ownerKey && result ? 'benxiang-v2-feedback:' + ownerKey + ':' + result.id : null;
-  const savedFeedback = useSyncExternalStore(observeStorage, () => read(feedbackKey), () => null);
-  const reportedFeedback = design ? prototypeFeedback : savedFeedback === 'like' || savedFeedback === 'unlike' ? savedFeedback : null;
+  const voteKey = pilot && !design && feedbackKey && creation ? creation.id + ':' + feedbackKey : null;
+  const currentVote = voteKey && vote?.key === voteKey ? vote : null;
+  const savedFeedback = useSyncExternalStore(observeStorage, () => pilot ? null : read(feedbackKey), () => null);
+  const reportedFeedback = design ? prototypeFeedback : pilot ? currentVote?.decision : savedFeedback === 'like' || savedFeedback === 'unlike' ? savedFeedback : null;
   const requestedMissing = !!assetId && !!creation && !result;
   const styleId = creation?.slots.find((slot) => slot.id === result?.slotId)?.styleId ?? creation?.styleIds[0] ?? selected;
   const currentStyle = styles.find((style) => style.id === styleId);
@@ -159,6 +174,22 @@ export default function PortraitV2(props: Props) {
     const timer = setInterval(() => void poll(), 3500);
     return () => { clearInterval(timer); abort.abort(); };
   }, [design, gateway, step, state, activeId, requiresLogin]);
+
+  useEffect(() => {
+    if (!voteKey || !activeId || !resultId || requiresLogin) return;
+    const abort = new AbortController();
+    const params = new URLSearchParams({ session: activeId, asset: resultId });
+    let active = true;
+    const timer = setTimeout(() => abort.abort(), 8000);
+    void requestFeedback('/api/invite-pilot/feedback?' + params, abort.signal).then(decision => {
+      if (active) setVote({ key: voteKey, state: 'ready', decision });
+    }).catch((error: unknown) => {
+      if (!active) return;
+      if (error instanceof GatewayError && error.status === 401) { setRequiresLogin(true); setIssue(error.message); return; }
+      setVote({ key: voteKey, state: 'error', decision: null });
+    }).finally(() => clearTimeout(timer));
+    return () => { active = false; clearTimeout(timer); abort.abort(); };
+  }, [activeId, resultId, voteKey, requiresLogin]);
 
   useEffect(() => {
     if (!pilot || reportedFeedback !== 'unlike' || !resultId || !isV2Style(styleId) || requiresLogin) return;
@@ -310,6 +341,22 @@ export default function PortraitV2(props: Props) {
   function feedback(decision: V2Decision) {
     if (!result || requiresLogin) return;
     if (design) { setPrototypeFeedback(decision); return; }
+    if (pilot) {
+      if (!voteKey || !currentVote || currentVote.decision || currentVote.state === 'sending') return;
+      setVote({ key: voteKey, state: 'sending', decision: null });
+      const abort = new AbortController();
+      const timer = setTimeout(() => abort.abort(), 8000);
+      void requestFeedback('/api/invite-pilot/feedback', abort.signal, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: activeId, assetId: result.id, decision }),
+      }).then(saved => {
+        setVote(prev => prev?.key === voteKey ? { ...prev, state: 'ready', decision: saved } : prev);
+      }).catch((error: unknown) => {
+        if (error instanceof GatewayError && error.status === 401) { setRequiresLogin(true); setIssue(error.message); return; }
+        setVote(prev => prev?.key === voteKey ? { ...prev, state: 'error' } : prev);
+      }).finally(() => clearTimeout(timer));
+      return;
+    }
     if (!feedbackKey || !remember(feedbackKey, decision)) setIssue('浏览器暂时无法保存这次反馈，你仍然可以下载作品。');
   }
 
@@ -335,7 +382,7 @@ export default function PortraitV2(props: Props) {
       <div className="bx2-actions"><button type="button" className="bx2-back" onClick={() => move('home')}>返回首页</button><p>{selected ? '已选：' + styles.find((item) => item.id === selected)?.name : '请选择一款'}</p><button type="button" className="bx2-primary" disabled={!selected || !!pending} onClick={() => move('upload')}>继续上传</button></div>
     </section>}
     {step === 'upload' && <section className={pilot ? "bx2-flow bx2-upload-studio" : "bx2-flow"}>
-      <StageTitle title="上传一张清楚的正面照">脸部清楚、光线均匀即可。侧面照可选。</StageTitle>
+      <StageTitle title="上传一张清楚的正面照">{pilot ? '面向窗户拍，双眼看镜头，脸两边都要亮。想保留眼镜就戴着拍。' : '脸部清楚、光线均匀即可。侧面照可选。'}</StageTitle>
       <div className="bx2-layout">
         <div className={pilot ? "bx2-pane bx2-pilot-photo-pane" : "bx2-pane"}>
           {!pilot && <h2>主照</h2>}
@@ -376,8 +423,10 @@ export default function PortraitV2(props: Props) {
           {!design && !pilot && <a className="bx2-secondary" href="/experience-v2/works">返回我的作品</a>}
           {!pilot && creation.slots.length > 1 && <a className="bx2-secondary" href={'/experience?v=D&session=' + creation.id}>在原工作台查看整组</a>}
           <div className="bx2-pane"><h2>这张像你吗？</h2>
-            <p className="bx2-caption">反馈保存在当前浏览器会话。</p>
-            {reportedFeedback ? <p role="status">已记录：{reportedFeedback === 'like' ? '像我' : pilot ? '不像我' : '不太像我'}。</p> :
+            <p className="bx2-caption">{voteKey ? '每张可评一次。管理员能看到你的账号和两种评价各有几次。评价不附照片，不扣次数。' : '反馈保存在当前浏览器会话。'}</p>
+            {!requiresLogin && currentVote?.state === 'error' && <p role="alert">暂时无法确认反馈。可以再点一次，评价不影响下载。</p>}
+            {requiresLogin ? null : voteKey && (!currentVote || currentVote.state === 'sending') ? <p role="status">{currentVote ? '正在提交反馈…' : '正在读取反馈…'}</p> :
+            reportedFeedback ? <p role="status">已记录：{reportedFeedback === 'like' ? '像我' : pilot ? '不像我' : '不太像我'}。</p> :
               <div className="bx2-filters"><button type="button" disabled={!!busy} onClick={() => feedback('like')}>像我</button><button type="button" disabled={!!busy} onClick={() => feedback('unlike')}>{pilot ? '不像我' : '不太像我'}</button></div>}
             {pilot && reportedFeedback === 'unlike' && <>
               <p>下次可以选一张光线均匀、眼睛看向镜头的正面照。这张作品会保留。</p>

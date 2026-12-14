@@ -4,6 +4,7 @@ import { headers } from 'next/headers';
 import InviteAdmin from '@/components/portrait-v2/invite-admin';
 import { InviteAdminAuth } from '@/components/portrait-v2/invite-admin-auth';
 import { Frame, StageTitle } from '@/components/portrait-v2/presentation';
+import { publicPortraitCatalogue } from '@/lib/public-catalogue';
 import { generationBudgetSummary } from '@/lib/generation-budget';
 import { pilotAdminOverview } from '@/lib/portrait-v2/invite-admin';
 import { adminLoginConfigured, readAdminSession } from '@/lib/portrait-v2/invite-admin-session';
@@ -31,6 +32,6 @@ export default async function PilotAdminPage() {
       <StageTitle title="试用管理" />
       <InviteAdminAuth signedIn />
     </div>
-    <InviteAdmin shareUrl={shareUrl} initial={{ ...overview, budget }} />
+    <InviteAdmin shareUrl={shareUrl} styleNames={Object.fromEntries(publicPortraitCatalogue().map(style => [style.id, style.name]))} initial={{ ...overview, budget }} />
   </Frame>;
 }
