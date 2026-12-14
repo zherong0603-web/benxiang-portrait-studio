@@ -11,8 +11,8 @@ const steps: { key: ProgressStep; label: string }[] = [
   { key: 'creation', label: '确认生成' }, { key: 'result', label: '下载作品' },
 ];
 
-export function Frame({ theme, children, step, design, demo, pilot, works, publicLanding, admin, localInvitePreview }: { theme: Theme; children: ReactNode; step?: ProgressStep; design: boolean; demo: boolean; pilot?: boolean; works?: boolean; publicLanding?: boolean; admin?: boolean; localInvitePreview?: boolean }) {
-  const brandHref = admin ? '/experience-v2/admin' : publicLanding ? '/' : design ? home + '/design/' + theme : home;
+export function Frame({ theme, children, step, design, demo, pilot, works, publicLanding, guest, admin, localInvitePreview }: { theme: Theme; children: ReactNode; step?: ProgressStep; design: boolean; demo: boolean; pilot?: boolean; works?: boolean; publicLanding?: boolean; guest?: boolean; admin?: boolean; localInvitePreview?: boolean }) {
+  const brandHref = admin ? '/experience-v2/admin' : publicLanding || guest || pilot ? '/' : design ? home + '/design/' + theme : home;
   return <div className={publicLanding ? "bx2 bx2-editorial" : "bx2"} data-theme={theme}>
     <a className="bx2-skip" href="#bx2-main">跳至主要内容</a>
     {localInvitePreview && <p className="bx2-ribbon">仅供本机测试 · 正式站无法使用这里发出的邀请码</p>}
@@ -20,6 +20,7 @@ export function Frame({ theme, children, step, design, demo, pilot, works, publi
     <header className="bx2-mast bx2-wrap">
       <a className="bx2-brand" href={brandHref} aria-label="本相肖像工作室首页" translate="no"><span className="bx2-mark" aria-hidden="true">本相</span><span>肖像工作室</span></a>
       {publicLanding ? <nav aria-label="工作室导航"><a className="bx2-nav" href="/experience-v2/invite">登录</a></nav>
+        : guest ? <nav aria-label="工作室导航"><a className="bx2-nav" href="/#new-samples">看样片</a></nav>
         : !design && !admin && <nav aria-label="工作室导航"><a className="bx2-nav" href={works ? home : home + '/works'}>{works ? '开始创作' : '我的作品'}</a>{pilot && <a className="bx2-nav bx2-pilot-account" href="/experience-v2/invite">我的账号</a>}</nav>}
       {design && <span className="bx2-track">{theme === 'studio' ? '影棚精选' : '作品选样'}</span>}
     </header>

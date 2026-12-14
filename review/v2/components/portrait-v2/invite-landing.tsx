@@ -23,7 +23,7 @@ export default function InviteLanding() {
           <a className="bx2-primary" href={inviteUrl}>{startLabel}</a>
           <a className="bx2-nav bx2-invite-gallery-link" href="#new-samples">看全部样片</a>
         </div>
-        <p className="bx2-caption">试用需邀请码。</p>
+        <p className="bx2-caption">凭邀请码免费试。11 张样片供参考，登录后可选 6 款。</p>
       </div>
     </section>
     <PortraitGallery publicLanding />

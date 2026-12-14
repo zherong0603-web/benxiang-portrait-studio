@@ -59,7 +59,7 @@ export default function V2Works({ styles, demo, pilot, signedIn, signInHref }: P
             void save(gateway.downloadAsset(work));
           }}>下载</a>
         </article>)}
-      </section> : <div className="bx2-pane"><h2>还没有已保存的作品</h2><p>从喜欢的样片开始，完成的作品会出现在这里。</p>
+      </section> : pending.length === 0 && <div className="bx2-pane"><h2>还没有已保存的作品</h2><p>从喜欢的样片开始，完成的作品会出现在这里。</p>
         <a className="bx2-primary" href="/experience-v2">去选风格</a>
       </div>}
       {pending.length > 0 && <section className="bx2-pane bx2-pending-wrap" aria-labelledby="bx2-pending-label">

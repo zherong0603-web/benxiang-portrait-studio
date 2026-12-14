@@ -16,7 +16,7 @@ export default async function InvitePage({ searchParams }: { searchParams: Promi
   const request = await headers();
   const identity = await readPilotIdentity(env, request.get('cookie'));
   const inWeChat = /MicroMessenger/i.test(request.get('user-agent') ?? '');
-  return <Frame theme="studio" design={false} demo={false} localInvitePreview={!publicPilotInvitation(env.PORTRAIT_INVITE_ORIGIN)}>
+  return <Frame theme="studio" design={false} demo={false} guest={!identity} localInvitePreview={!publicPilotInvitation(env.PORTRAIT_INVITE_ORIGIN)}>
     <StageTitle title={identity ? '你的本相账号' : '受邀体验'}>{identity
       ? '当前账号 ' + identity.displayName
       : '用本相邀请码注册，即可上传照片、生成和下载肖像。无需 ChatGPT 账号。'}</StageTitle>

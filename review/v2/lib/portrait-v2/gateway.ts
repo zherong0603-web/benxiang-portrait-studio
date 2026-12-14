@@ -80,7 +80,7 @@ function toCapability(value: unknown): GenerationCapability {
   return { configured, model: null, mode: configured ? 'api-ready' : 'disabled', message: '', budget, eligibleStyleIds: eligible, ...(configured ? { executionMode: 'server-stream-v1' as const, requiresChargeConsent: true } : {}) };
 }
 
-type Options = { send?: typeof fetch; normalize?: (file: File) => Promise<File> };
+type Options = { pilotOwner?: string; send?: typeof fetch; normalize?: (file: File) => Promise<File> };
 export function makePortraitGateway(styles: readonly V2Style[], options: Options = {}): PortraitGateway {
   const send = options.send ?? ((...args) => fetch(...args));
   const normalize = options.normalize ?? normalizePortraitUpload;
@@ -160,7 +160,8 @@ export function makePortraitGateway(styles: readonly V2Style[], options: Options
       try { normalized = await normalize(file); } catch { throw new GatewayError(400, '照片无法读取，请换一张清楚的 JPG、PNG 或 WebP 文件。'); }
       const data = new FormData();
       data.append('file', normalized); data.append('consentVersion', consentVersion);
-      const response = row((await json('/api/studio', { method: 'POST', body: data })).photo);
+      const headers = options.pilotOwner ? { 'X-Portrait-Owner': options.pilotOwner } : undefined;
+      const response = row((await json('/api/studio', { method: 'POST', body: data, headers })).photo);
       if (!response || !isCreationId(response.id) || response.url !== assetPath(response.id)) throw new GatewayError(502, '未收到照片保存确认。');
       return { id: response.id, name: str(response.name) || file.name, url: assetPath(response.id), role: 'angle' };
     },

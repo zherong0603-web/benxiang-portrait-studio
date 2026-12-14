@@ -85,9 +85,9 @@ function pendingDraft(raw: string | null): V2Draft | null {
 export default function PortraitV2(props: Props) {
   const { styles, theme = 'studio', design = false, demo, pilot, signedIn, ownerKey, signInHref, startSessionId, startAssetId, startStyleId } = props;
   const isAuthenticated = signedIn || design;
-  const gateway = useMemo<PortraitGateway>(() => design ? makePrototype(styles) : makePortraitGateway(styles), [design, styles]);
+  const gateway = useMemo<PortraitGateway>(() => design ? makePrototype(styles) : makePortraitGateway(styles, { pilotOwner: pilot && ownerKey || undefined }), [design, styles, pilot, ownerKey]);
   const draftStore = ownerKey && !design ? 'benxiang-v2-draft:' + ownerKey : null;
-  const [step, setStep] = useState<Stage>(startSessionId && !design ? 'creation' : startStyleId && !design ? 'upload' : 'home');
+  const [step, setStep] = useState<Stage>(startSessionId && !design ? 'creation' : startStyleId && !design ? 'upload' : pilot && signedIn && !design ? 'style' : 'home');
   const [filter, setFilter] = useState<'all' | 'female' | 'male'>('all');
   const [selected, setSelected] = useState<StyleId | null>(startStyleId ?? null);
   const [photos, setPhotos] = useState<V2Reference[]>([]);
@@ -108,7 +108,7 @@ export default function PortraitV2(props: Props) {
   } | null>(null);
   const [prototypeFeedback, setPrototypeFeedback] = useState<V2Decision | null>(null);
   const [notice, setNotice] = useState('');
-  const [retryCheck, setRetryCheck] = useState<{ asset: string; status: 'available' | 'unavailable' | 'unknown' } | null>(null);
+  const [trialCheck, setTrialCheck] = useState<{ key: string; status: 'available' | 'unavailable' | 'unknown' } | null>(null);
   const lock = useRef(false);
   const workingDraft = useRef<V2Draft | null>(null);
   const focusOnStep = useRef(false);
@@ -125,7 +125,9 @@ export default function PortraitV2(props: Props) {
   const currentStyle = styles.find((style) => style.id === styleId);
   const activeId = creation?.id;
   const resultId = result?.id;
-  const retryStatus = retryCheck?.asset === resultId ? retryCheck?.status : undefined;
+  const trialKey = step === 'upload' && selected ? 'upload:' + selected : reportedFeedback === 'unlike' ? resultId : null;
+  const trialStatus = trialCheck?.key === trialKey ? trialCheck?.status : undefined;
+  const uploadReady = !pilot || trialStatus === 'available';
   const anchor = photos.find((photo) => photo.role === 'anchor');
   const slot = creation?.slots.length === 1 ? creation.slots[0] : undefined;
   const state = creation ? creationState(creation, lockedAttempt) : null;
@@ -134,6 +136,7 @@ export default function PortraitV2(props: Props) {
   const canPay = state === 'ready' && !requestedMissing && !!slot && !!creation && availability.allowed && !lockedAttempt && !requiresLogin;
 
   function move(stepName: Stage) {
+    if (stepName === 'upload') setTrialCheck(null);
     focusOnStep.current = true; setStep(stepName); setIssue(''); setNotice('');
   }
   useEffect(() => {
@@ -192,20 +195,27 @@ export default function PortraitV2(props: Props) {
   }, [activeId, resultId, voteKey, requiresLogin]);
 
   useEffect(() => {
-    if (!pilot || reportedFeedback !== 'unlike' || !resultId || !isV2Style(styleId) || requiresLogin) return;
+    if (!pilot || !trialKey || !isV2Style(styleId) || requiresLogin || !signedIn) return;
     const abort = new AbortController();
-    void fetch('/api/invite-pilot/auth?style=' + styleId, { signal: abort.signal })
-      .then((response) => response.ok ? response.json() : null)
+    const timeout = setTimeout(() => {
+      abort.abort();
+      setTrialCheck({ key: trialKey, status: 'unknown' });
+    }, 10000);
+    void fetch('/api/invite-pilot/auth?style=' + styleId, { signal: abort.signal, cache: 'no-store' })
+      .then((response) => {
+        if (response.status === 401 && !abort.signal.aborted) setRequiresLogin(true);
+        return response.ok ? response.json() : null;
+      })
       .then((reply) => {
         if (abort.signal.aborted) return;
         const available = reply && typeof reply === 'object' && 'available' in reply ? reply.available : undefined;
         const status = available === true ? 'available' : available === false ? 'unavailable' : 'unknown';
-        setRetryCheck({ asset: resultId, status });
+        setTrialCheck({ key: trialKey, status });
       }).catch(() => {
-        if (!abort.signal.aborted) setRetryCheck({ asset: resultId, status: 'unknown' });
-      });
-    return () => abort.abort();
-  }, [pilot, reportedFeedback, requiresLogin, resultId, styleId]);
+        if (!abort.signal.aborted) setTrialCheck({ key: trialKey, status: 'unknown' });
+      }).finally(() => clearTimeout(timeout));
+    return () => { clearTimeout(timeout); abort.abort(); };
+  }, [pilot, trialKey, requiresLogin, signedIn, styleId]);
 
   async function perform(label: string, operation: () => Promise<void>, area: 'general' | 'file' = 'general') {
     if (lock.current) return;
@@ -225,7 +235,7 @@ export default function PortraitV2(props: Props) {
   }
 
   async function upload(file: File | undefined, role: V2Reference['role']) {
-    if (!file || !isAuthenticated || requiresLogin || !consent || pending || lock.current) return;
+    if (!file || !uploadReady || !isAuthenticated || requiresLogin || !consent || pending || lock.current) return;
     const check = fileIssue(file);
     if (check) { setFileError(check); return; }
     if (role === 'angle' && photos.filter((item) => item.role === 'angle').length >= 2) { setFileError('最多添加两张辅助照。'); return; }
@@ -268,7 +278,7 @@ export default function PortraitV2(props: Props) {
   }
 
   async function proceed() {
-    if (!isAuthenticated || requiresLogin || !consent || !selected || !photos.some((item) => item.role === 'anchor') || pending) return;
+    if (!uploadReady || !isAuthenticated || requiresLogin || !consent || !selected || !photos.some((item) => item.role === 'anchor') || pending) return;
     workingDraft.current = draftFor(workingDraft.current, selected, photos);
     const draft = workingDraft.current;
     await perform('正在保存创作…', async () => persist(draft));
@@ -306,7 +316,8 @@ export default function PortraitV2(props: Props) {
       const url = new URL(window.location.href); url.searchParams.delete('session'); url.searchParams.delete('asset'); url.searchParams.delete('style');
       window.history.replaceState(window.history.state, '', url);
     }
-    move('home');
+    setTrialCheck(null); setFilter('all');
+    move(pilot ? 'style' : 'home');
   }
 
   async function checkSaved() {
@@ -321,7 +332,7 @@ export default function PortraitV2(props: Props) {
         // The server's original single-slot admission still admits only one
         // attempt if the interrupted request arrives later. Never retry here.
         forget(feeKey); setLockedAttempt(false);
-        setNotice('暂未查到生成记录。你可以重新确认费用，再手动提交这一张。');
+        setNotice(pilot ? '还没查到生成记录。请先查看我的作品，避免重复生成。' : '暂未查到生成记录。你可以重新确认费用，再手动提交这一张。');
         return;
       }
       if (!first.session.results.length && currentSlot?.status === 'needs_reconciliation') {
@@ -376,21 +387,28 @@ export default function PortraitV2(props: Props) {
       <StageTitle title="选一个摄影风格">每次只创作一张。样片展示风格，与上传的本人照片分开。</StageTitle>
       <div className="bx2-filters" role="group" aria-label="风格筛选">
         {([['all', '全部六款'], ['female', '女款示范'], ['male', '男款示范']] as const).map(([key, label]) =>
-          <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
+          <button type="button" key={key} aria-pressed={filter === key} onClick={() => {
+            setFilter(key);
+            if (key !== 'all' && currentStyle?.audience !== key) setSelected(null);
+          }}>{label}</button>)}
       </div>
       <fieldset className="bx2-fieldset"><legend className="sr-only">选择一款</legend><StyleChoice styles={styles.filter((item) => filter === 'all' || item.audience === filter)} selected={selected} onSelect={setSelected} /></fieldset>
-      <div className="bx2-actions"><button type="button" className="bx2-back" onClick={() => move('home')}>返回首页</button><p>{selected ? '已选：' + styles.find((item) => item.id === selected)?.name : '请选择一款'}</p><button type="button" className="bx2-primary" disabled={!selected || !!pending} onClick={() => move('upload')}>继续上传</button></div>
+      <div className="bx2-actions">{pilot ? <a href="/" className="bx2-back">返回首页</a> : <button type="button" className="bx2-back" onClick={() => move('home')}>返回首页</button>}<p>{selected ? '已选：' + styles.find((item) => item.id === selected)?.name : '请选择一款'}</p><button type="button" className="bx2-primary" disabled={!selected || !!pending} onClick={() => move('upload')}>继续上传</button></div>
     </section>}
     {step === 'upload' && <section className={pilot ? "bx2-flow bx2-upload-studio" : "bx2-flow"}>
       <StageTitle title="上传一张清楚的正面照">{pilot ? '面向窗户拍，双眼看镜头，脸两边都要亮。想保留眼镜就戴着拍。' : '脸部清楚、光线均匀即可。侧面照可选。'}</StageTitle>
       <div className="bx2-layout">
         <div className={pilot ? "bx2-pane bx2-pilot-photo-pane" : "bx2-pane"}>
           {!pilot && <h2>主照</h2>}
-          {!isAuthenticated || requiresLogin ? <><p>请登录以私密保存照片和作品。</p>{login}</> : <>
+          {!isAuthenticated || requiresLogin ? <><p>请登录以私密保存照片和作品。</p>{login}</> : !uploadReady ? <div role="status">
+            {trialStatus === 'unavailable' ? <p>暂时不能生成。你可以先查看已有作品，或联系邀请人。</p>
+              : trialStatus === 'unknown' ? <p>暂时无法确认试用次数。请稍后重新选款。</p> : <p>正在确认试用次数…</p>}
+            {trialStatus && <a className="bx2-secondary" href="/experience-v2/works">查看我的作品</a>}
+          </div> : <>
             <label className="bx2-check"><input type="checkbox" checked={consent} disabled={!!busy || !!pending} onChange={(e) => setConsent(e.target.checked)} /><span>{design ? '我确认只使用非真实人物的演示文件。' : '我有权使用这些照片，照片中的本人同意将照片用于本次肖像创作。'}</span></label>
             {pilot && anchor && <figure className="bx2-anchor-preview">
               <img src={anchor.url} alt="已选的正面主照" />
-              <figcaption><span>主照已上传</span><button type="button" className="bx2-quiet" disabled={!!busy || !!pending} onClick={() => removeReference(anchor)}>移除主照</button></figcaption>
+              <figcaption><span>主照已上传，向下确认生成</span><button type="button" className="bx2-quiet" disabled={!!busy || !!pending} onClick={() => removeReference(anchor)}>移除主照</button></figcaption>
             </figure>}
             <div className={pilot ? "bx2-upload bx2-pilot-photo-picker" : "bx2-upload"}>
               <label htmlFor="bx2-photo">{pilot && <span className="bx2-picker-mark" aria-hidden="true">+</span>}{pilot && anchor ? '换一张正面照' : '选择正面主照'}</label><input id="bx2-photo" type="file" name="portrait-anchor" accept={acceptedTypes} aria-describedby={fileError ? "bx2-photo-guide bx2-photo-error" : "bx2-photo-guide"} aria-invalid={!!fileError} disabled={!consent || !!busy || !!pending} onChange={(e) => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void upload(file, 'anchor'); }} /><p id="bx2-photo-guide">JPG、PNG 或 WebP，单张不超过 10&nbsp;MB。{(design || demo) && '演示请勿上传真人照片。'}</p></div>
@@ -404,10 +422,10 @@ export default function PortraitV2(props: Props) {
         {currentStyle && <figure className="bx2-style-proof"><Portrait style={currentStyle} /><figcaption><strong>{currentStyle.name}</strong>已选风格示范</figcaption></figure>}
       </div>
       <div className="bx2-actions"><button type="button" className="bx2-back" onClick={() => move('style')} disabled={!!busy || !!pending}>返回选款</button>
-        {isAuthenticated && !requiresLogin && <button type="button" className="bx2-primary" disabled={!consent || !photos.some((item) => item.role === 'anchor') || !!busy || !!pending} onClick={() => void proceed()}>{pilot ? '继续确认生成' : '继续到费用确认'}</button>}</div>
+        {isAuthenticated && !requiresLogin && uploadReady && <button type="button" className="bx2-primary" disabled={!consent || !photos.some((item) => item.role === 'anchor') || !!busy || !!pending} onClick={() => void proceed()}>{pilot ? '继续确认生成' : '继续到费用确认'}</button>}</div>
     </section>}
     {step === 'creation' && <section className="bx2-flow">
-      <StageTitle title={result ? '你的肖像已保存' : state === 'ready' && !requestedMissing ? (pilot ? '确认试用额度，再开始生成' : '确认费用，再开始生成') : '查看创作进度'}>{currentStyle?.name ?? '本相肖像创作'}</StageTitle>
+      <StageTitle title={result ? '你的肖像已保存' : state === 'ready' && !requestedMissing ? (pilot ? '确认生成一张肖像' : '确认费用，再开始生成') : '查看创作进度'}>{currentStyle?.name ?? '本相肖像创作'}</StageTitle>
       {!isAuthenticated && !requiresLogin && login}
       {loading && <p className="bx2-status" role="status">正在查看已保存的创作…</p>}
       {requestedMissing && !requiresLogin && <div className="bx2-pane"><p>这张作品不在当前记录中，请返回作品库查看。</p><a className="bx2-primary" href="/experience-v2/works">返回我的作品</a></div>}
@@ -420,6 +438,7 @@ export default function PortraitV2(props: Props) {
             event.preventDefault();
             void perform('正在下载…', () => savePortraitDownload(gateway.downloadAsset(result)));
           }}>{pilot ? '下载原图' : '下载这张照片'}</a>
+          {pilot && <p className="bx2-caption">微信里下载不了？在手机浏览器打开本相，登录原账号，从「我的作品」下载。</p>}
           {!design && !pilot && <a className="bx2-secondary" href="/experience-v2/works">返回我的作品</a>}
           {!pilot && creation.slots.length > 1 && <a className="bx2-secondary" href={'/experience?v=D&session=' + creation.id}>在原工作台查看整组</a>}
           <div className="bx2-pane"><h2>这张像你吗？</h2>
@@ -430,29 +449,29 @@ export default function PortraitV2(props: Props) {
               <div className="bx2-filters"><button type="button" disabled={!!busy} onClick={() => feedback('like')}>像我</button><button type="button" disabled={!!busy} onClick={() => feedback('unlike')}>{pilot ? '不像我' : '不太像我'}</button></div>}
             {pilot && reportedFeedback === 'unlike' && <>
               <p>下次可以选一张光线均匀、眼睛看向镜头的正面照。这张作品会保留。</p>
-              {retryStatus === 'available' && currentStyle
+              {trialStatus === 'available' && currentStyle
                 ? <a className="bx2-secondary" href={'/experience-v2?style=' + currentStyle.id}>换张照片再试</a>
-                : <p role="status">{retryStatus === 'unavailable' ? '目前没有可用试用次数。你可以先下载这张。' : retryStatus === 'unknown' ? '暂时无法查看试用次数，可以刷新后再看。' : '正在查看试用次数…'}</p>}
+                : <p role="status">{trialStatus === 'unavailable' ? '暂时不能生成。你可以先下载这张。' : trialStatus === 'unknown' ? '暂时无法查看试用次数，可以刷新后再看。' : '正在查看试用次数…'}</p>}
             </>}
           </div>
           {pilot && <a className="bx2-quiet" href="/experience-v2/works">返回我的作品</a>}
           {creation.costs.length > 0 && <p className="bx2-caption">{pilot
-            ? '本次使用 1 次试用额度，模型费用由本相承担。'
+            ? '本次已使用 1 次试用机会。'
             : (demo || design ? '演练记录：预留 ' : '已预留 ') +
               money(creation.costs.reduce((total, cost) => total + cost.reservedMicro, 0)) +
               (demo || design ? '，未产生实际扣费。' : '；实际账单未核对。')}</p>}
         </div>
       </div> : <div className="bx2-pane">
-        <h2 aria-live="polite">{statusCopy[state].title}</h2><p>{(pilot && state === 'ready') ? '创作要求已经保存，确认使用试用额度后即可生成。' : statusCopy[state].text}</p>
+        <h2 aria-live="polite">{statusCopy[state].title}</h2><p>{(pilot && state === 'ready') ? '本次使用 1 次试用机会。免费，无需付款。' : statusCopy[state].text}</p>
         {!pilot && state === 'ready' && !slot && <p>这是旧版创作，可以在<a href={'/experience?v=D&session=' + creation.id}>原工作台</a>查看完整任务。</p>}
         {state === 'ready' && slot && <>
-          {availability.max !== null && <><p>本次最高预留</p><p className="bx2-fee">{money(availability.max)}</p><p>{design || demo ? '演示额度，不会扣费。' : pilot ? '本次使用 1 张试用额度。模型费用由本相承担。' : '预留用于控制生成费用，实际金额另行核对。'}</p></>}
-          {!availability.allowed && <p role="status">{availability.reason}</p>}
-          {canPay && <label className="bx2-check"><input type="checkbox" checked={chargeChecked} disabled={!!busy} onChange={(e) => setChargeChecked(e.target.checked)} /><span>{pilot ? '我确认仅生成一张，使用 1 张试用额度。' : '我确认仅生成一张，最高预留 ' + money(availability.max ?? 0) + '。'}</span></label>}
+          {!pilot && availability.max !== null && <><p>本次最高预留</p><p className="bx2-fee">{money(availability.max)}</p><p>{design || demo ? '演示额度，不会扣费。' : '预留用于控制生成费用，实际金额另行核对。'}</p></>}
+          {!availability.allowed && <p role="status">{pilot ? '暂时不能生成。请查看已有作品或联系邀请人。' : availability.reason}</p>}
+          {canPay && <label className="bx2-check"><input type="checkbox" checked={chargeChecked} disabled={!!busy} onChange={(e) => setChargeChecked(e.target.checked)} /><span>{pilot ? '我确认仅生成一张。' : '我确认仅生成一张，最高预留 ' + money(availability.max ?? 0) + '。'}</span></label>}
           <button type="button" className="bx2-primary" disabled={!canPay || !chargeChecked || !!busy} onClick={() => void start()}>确认并生成一张</button>
         </>}
         {state !== 'ready' && <button type="button" className="bx2-secondary" disabled={!!busy} onClick={() => void checkSaved()}>核对已有结果</button>}
-        {creation.costs.length > 0 && <p>已预留 {money(creation.costs.reduce((total, cost) => total + cost.reservedMicro, 0))}；实际账单未核对。</p>}
+        {!pilot && creation.costs.length > 0 && <p>已预留 {money(creation.costs.reduce((total, cost) => total + cost.reservedMicro, 0))}；实际账单未核对。</p>}
       </div>)}
       <div className="bx2-actions"><button type="button" className="bx2-back" disabled={!!busy || loading} onClick={reset}>{design ? '返回首页' : '另选一个风格'}</button></div>
     </section>}
