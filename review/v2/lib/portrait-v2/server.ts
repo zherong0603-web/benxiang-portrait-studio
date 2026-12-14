@@ -3,9 +3,7 @@ import { notFound, redirect } from 'next/navigation';
 import { headers } from 'next/headers';
 import { isInvitePilot, invitePilotEnabled, pilotSignInPath, readPilotIdentity } from './invite-pilot';
 import { getChatGPTUser, chatGPTSignInPath, chatGPTSignOutPath } from '@/app/chatgpt-auth';
-import { publicPortraitCatalogue } from '../public-catalogue';
-import { styleIds, type V2Style } from './contract';
-
+import { classicStyles, inviteStyles } from './invite-catalogue';
 export async function portraitV2Page(returnTo: string, { designOnly = false } = {}) {
   const bindings = env as Cloudflare.Env & { PORTRAIT_V2_LOCAL_PREVIEW?: string; PORTRAIT_V2_RELEASE?: string };
   const demo = bindings.PORTRAIT_V2_LOCAL_PREVIEW === 'true';
@@ -23,10 +21,6 @@ export async function portraitV2Page(returnTo: string, { designOnly = false } = 
   if (!demo && !user) redirect(signInHref);
   if (!pilot && user && !owners.includes(user.userId)) notFound();
   const ownerKey = user ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(user.userId))), (x) => x.toString(16).padStart(2, '0')).join('') : null;
-  const catalogue = publicPortraitCatalogue();
-  const styles = styleIds.flatMap<V2Style>((id) => {
-    const style = catalogue.find((item) => item.id === id);
-    return style?.audience && style.image ? [{ id, name: style.name, description: style.description, image: style.image, audience: style.audience }] : [];
-  });
+  const styles = pilot ? await inviteStyles(bindings) : classicStyles();
   return { styles, demo, pilot, signedIn: !!user, ownerKey, signInHref, signOutHref: chatGPTSignOutPath('/experience-v2') };
 }

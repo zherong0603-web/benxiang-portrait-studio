@@ -1,15 +1,39 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import './invite-admin.css';
+import { useEffect, useState, type FormEvent } from 'react';
 import type { GenerationBudget } from '@/lib/creation-contract';
-import type { PilotAccountSummary, PilotCodeSummary, PilotWeek } from '@/lib/portrait-v2/invite-admin';
+import { isP3Style } from '@/lib/portrait-v2/contract';
+import { Portrait } from './presentation';
+import type { AdminStyle, PilotAccountSummary, PilotCodeSummary, PilotWeek } from '@/lib/portrait-v2/invite-admin';
 import { pilotInvitePath } from '@/lib/portrait-v2/invite-sharing';
 
 const endpoint = '/api/invite-pilot/admin';
 
 const when = (value: number) => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
-const yuan = (value: number) => '¥' + (value / 1000000).toFixed(2);
-type Overview = { accounts: PilotAccountSummary[]; codes: PilotCodeSummary[]; week: PilotWeek; budget?: GenerationBudget };
+function codeStatus(code: PilotCodeSummary, now: number) {
+  if (code.account) return '已使用';
+  if (code.revokedAt !== null) return '已撤销';
+  return code.expiresAt <= now ? '已过期' : '未使用';
+}
+
+function Budget({ budget }: { budget?: GenerationBudget }) {
+  if (!budget) return <p>暂无可核对的全站预算。实际扣费请查服务商账单。</p>;
+  const amount = (value: number) => (value / 1000000).toLocaleString('zh-CN', {
+    style: 'currency', currency: budget.currency, minimumFractionDigits: 2, maximumFractionDigits: 6,
+  });
+  return <>
+    <dl className="bx2-ledger">
+      <div><dt>全站预算</dt><dd>{amount(budget.limitMicro)}</dd></div>
+      <div><dt>已预留</dt><dd>{amount(budget.reservedMicro)}</dd></div>
+      <div><dt>预算剩余</dt><dd>{amount(budget.remainingMicro)}</dd></div>
+      <div><dt>每次最多预留</dt><dd>{amount(budget.perCallMicro)}</dd></div>
+    </dl>
+    <p className="bx2-caption">全站累计，币种 {budget.currency}。实际扣费尚未核实，请查服务商账单。</p>
+    {budget.remainingMicro < budget.perCallMicro && <p role="alert">全站预算已不足一次生成。个人还有次数也无法生成。</p>}
+  </>;
+}
+type Overview = { styles: AdminStyle[]; accounts: PilotAccountSummary[]; codes: PilotCodeSummary[]; week: PilotWeek; budget?: GenerationBudget };
 
 async function read<T>(response: Response) {
   const result = await response.json() as T & { error?: string };
@@ -33,12 +57,19 @@ export default function InviteAdmin({ initial, shareUrl, styleNames }: {
   initial: Overview; shareUrl: string | null; styleNames: Record<string, string>;
 }) {
   const [overview, setOverview] = useState(initial);
-  const { week } = overview;
+  const { week, accounts, codes, styles } = overview;
+  const [now, setNow] = useState(week.until);
+  const [codeFilter, setCodeFilter] = useState('全部');
+  const history = codes.filter(code => codeFilter === '全部' || codeStatus(code, now) === codeFilter);
+  const pending = codes.filter(code => codeStatus(code, now) === '未使用');
+  const [progress, setProgress] = useState('all');
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState('');
   const [accountStatus, setAccountStatus] = useState('all');
   const matchingAccounts = overview.accounts.filter(account =>
     account.handle.toLowerCase().includes(query.trim().toLowerCase()) &&
+    (progress === 'all' || (progress === 'check' && account.used > account.saved) ||
+      (progress === 'negative' && account.unliked > 0) || (progress === 'empty' && account.used >= account.quota)) &&
     (accountStatus === 'all' || Boolean(account.enabled) === (accountStatus === 'enabled')),
   );
   const accountsByHandle = new Map(overview.accounts.map(account => [account.handle, account]));
@@ -47,41 +78,82 @@ export default function InviteAdmin({ initial, shareUrl, styleNames }: {
   const [latest, setLatest] = useState<{ id: string; code: string; expiresAt: number; quota: number } | null>(null);
   const [shareText, setShareText] = useState('');
 
-  async function copyInvitation() {
-    if (!latest || !shareUrl) return;
-    const message = [
-      '本相肖像工作室试用',
-      '链接：' + shareUrl,
-      '邀请码：' + latest.code,
-      '可生成 ' + latest.quota + ' 张。有效期至 ' + when(latest.expiresAt) + '。',
-    ].join('\n');
-    try {
-      await navigator.clipboard.writeText(message);
-      setNotice('已复制链接和邀请码，可以发给朋友。');
-    } catch {
-      setShareText(message);
+  const nextExpiry = Math.min(...pending.map(code => code.expiresAt), latest?.expiresAt ?? Infinity);
+  useEffect(() => {
+    if (!Number.isFinite(nextExpiry)) return;
+    const timer = window.setTimeout(() => {
+      setNow(nextExpiry);
+      if (latest && latest.expiresAt <= nextExpiry) {
+        setLatest(null);
+        setShareText('');
+        setNotice('新邀请码已过期。');
+      }
+    }, Math.max(0, nextExpiry - now));
+    return () => window.clearTimeout(timer);
+  }, [latest, nextExpiry, now]);
+
+  async function reload(current = latest) {
+    const fresh = await read<Overview>(await fetch(endpoint, { cache: 'no-store' }));
+    setOverview(fresh);
+    setNow(fresh.week.until);
+    const row = fresh.codes.find(code => current?.id === code.id);
+    if (current && (!row || codeStatus(row, fresh.week.until) !== '未使用')) {
+      setLatest(null);
+      setShareText('');
+      setNotice('该邀请码已失效或已被使用，请核对记录。');
+      return false;
     }
+    return true;
   }
-  async function update(action: string, values: Record<string, unknown>) {
+
+  async function update(action: string, values: Record<string, unknown> = {}) {
+    if (busy) return;
     setBusy(true);
     setIssue('');
     setNotice('');
+    setShareText('');
+    let saved = false;
     try {
+      if (action === 'refresh' || action === 'copy') {
+        if (!await reload()) return;
+        if (action === 'refresh') { setNotice('数据已刷新。'); return; }
+        if (!latest || !shareUrl) return;
+        const message = [
+          '本相肖像工作室试用',
+          '链接：' + shareUrl,
+          '邀请码：' + latest.code,
+          '注册后有 ' + latest.quota + ' 次生成机会。请在 ' + when(latest.expiresAt) + '（北京时间）前注册。',
+        ].join('\n');
+        try {
+          await navigator.clipboard.writeText(message);
+          setNotice('已复制链接和邀请码。');
+        } catch {
+          setShareText(message);
+          setNotice('请手动复制下方邀请内容。');
+        }
+        return;
+      }
       const result = await read<{ id: string; code: string; expiresAt: number }>(await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, ...values }) }));
+      saved = true;
+      let current = latest;
       if (action === 'create') {
-        setLatest({ ...result, quota: Number(values.quota) });
-        setShareText('');
+        current = { ...result, quota: Number(values.quota) };
+        setLatest(current);
+        setCodeFilter('全部');
       }
-      if (action === 'revoke' && latest?.id === values.id) {
-        setLatest(null);
-        setShareText('');
+      if (action === 'revoke') {
+        if (latest?.id === values.id) { current = null; setLatest(null); }
+        setNotice('邀请码已撤销。');
       }
-      setOverview(await read<Overview>(await fetch(endpoint, { cache: 'no-store' })));
+      if (action === 'visibility') setNotice(String(values.styleId) + (values.visible ? ' 已上架。' : ' 已下架。'));
       if (action === 'quota') setNotice('总额度已更新。');
       if (action === 'enabled') setNotice(values.enabled ? '账号已重新启用。' : '账号已停用。');
+      await reload(current);
     } catch (error) {
-      setIssue(error instanceof Error ? error.message : '管理操作未完成，请刷新核对后继续');
+      setIssue(saved ? '已保存，但列表更新失败。请点刷新数据，勿重复提交。' :
+        error instanceof TypeError ? '网络异常，请刷新数据核对结果。' :
+        error instanceof Error ? error.message : '操作未完成，请刷新数据。');
     } finally { setBusy(false); }
   }
   function saveQuota(event: FormEvent<HTMLFormElement>, id?: string) {
@@ -91,31 +163,47 @@ export default function InviteAdmin({ initial, shareUrl, styleNames }: {
     void update(id ? 'quota' : 'create', { id, quota });
   }
   return <div className="bx2-admin">
-    {issue && <p className="bx2-alert" role="alert">{issue}</p>}
-    {notice && <p className="bx2-status" role="status">{notice}</p>}
+    <nav aria-label="试用管理分区">
+      <a href="#invite-users-heading">用户管理</a>
+      <a href="#invite-create-heading">发邀请码</a>
+      <a href="#invite-history-heading">发码记录</a>
+      <a href="#invite-styles">摄影风格</a>
+      <a href="#invite-feedback">成片反馈</a>
+      <a href="#invite-costs">费用</a>
+    </nav>
+    {(issue || notice) && <div className="bx2-admin-message">
+      {issue && <p role="alert">{issue}</p>}
+      {notice && <p role="status">{notice}</p>}
+    </div>}
+    <section className="bx2-pilot-panel" aria-labelledby="invite-overview">
+      <div className="bx2-admin-heading">
+        <h2 id="invite-overview">经营概览</h2>
+        <span>北京时间 {when(week.until)} <button className="bx2-quiet" disabled={busy} onClick={() => void update('refresh')}>刷新数据</button></span>
+      </div>
+      <dl className="bx2-ledger">
+        <div><dt>试用账号</dt><dd>{accounts.length} 个</dd></div>
+        <div><dt>待领取邀请码</dt><dd>{pending.length} 个</dd></div>
+        <div><dt>近 7 天新增账号</dt><dd>{week.newAccounts} 个</dd></div>
+        <div><dt>近 7 天保存成片</dt><dd>{week.saved} 张</dd></div>
+      </dl>
+    </section>
     <section className="bx2-index bx2-pilot-panel" aria-labelledby="invite-users-heading">
       <div className="bx2-admin-heading">
         <h2 id="invite-users-heading">账号与用量</h2>
-        <a className="bx2-primary" href="#invite-create-heading">发邀请码</a>
+        <span>{matchingAccounts.length} / {accounts.length} 个试用账号</span>
       </div>
-      <details>
-        <summary>近 7 天 · 新增 {week.newAccounts} 个账号，保存 {week.saved} 张，{votes(week.liked, week.unliked, week.saved)}</summary>
-        <p className="bx2-caption">截至 {when(week.until)}。按仍在库的成片统计，每张只计一次。未评价的照片不计入像我比例。</p>
-        {week.styles.map(style => <p className="bx2-caption" key={style.styleId}>
-          {styleNames[style.styleId] ?? '历史款'} · {style.saved} 张 · {votes(style.liked, style.unliked, style.saved)} · {style.reviewers} 个账号评价，其中 {style.negativeReviewers} 个选过不像我
-        </p>)}
-      </details>
       <div className="bx2-admin-filters">
         <label>账号<input type="search" placeholder="搜索账号名" value={query} onChange={event => setQuery(event.target.value)} /></label>
         <label>账号状态<select aria-label="账号状态" value={accountStatus} onChange={event => setAccountStatus(event.target.value)}>
           <option value="all">全部</option><option value="enabled">启用</option><option value="disabled">停用</option>
         </select></label>
-        <button className="bx2-secondary" type="button" onClick={() => { setQuery(''); setAccountStatus('all'); }}>重置筛选</button>
+        <label>跟进事项<select value={progress} onChange={event => setProgress(event.target.value)}>
+          <option value="all">全部</option><option value="check">占用次数多于成片</option>
+          <option value="negative">收到不像我反馈</option><option value="empty">没有剩余次数</option>
+        </select></label>
+        <button className="bx2-secondary" type="button" onClick={() => { setQuery(''); setAccountStatus('all'); setProgress('all'); }}>重置筛选</button>
       </div>
-      {overview.budget && <p className="bx2-caption">
-        全站已预留 {yuan(overview.budget.reservedMicro)}，剩余 {yuan(overview.budget.remainingMicro)}。实际扣费另行核对。
-      </p>}
-      {!matchingAccounts.length ? <p role="status">{overview.accounts.length ? '没有符合条件的账号。' : '还没有注册账号。'}</p> : <div className="bx2-table-scroll">
+      {!matchingAccounts.length ? <p role="status">{overview.accounts.length ? '没有符合条件的账号。' : '还没有注册账号。朋友用邀请码注册后会显示在这里。'}</p> : <div className="bx2-table-scroll">
         <table className="bx2-pilot-table" role="table">
           <caption className="sr-only">试用账号和生图用量</caption>
           <thead role="rowgroup"><tr role="row"><th scope="col">账号</th><th scope="col">状态</th><th scope="col">个人剩余次数</th><th scope="col">进度与评价</th><th scope="col">操作</th></tr></thead>
@@ -129,9 +217,9 @@ export default function InviteAdmin({ initial, shareUrl, styleNames }: {
             <td role="cell" className="bx2-pilot-controls">
               <details>
                 <summary>查看与管理</summary>
-                <p className="bx2-caption">上次登录 {account.lastLoginAt ? when(account.lastLoginAt) : '尚未登录'}</p>
+                <p className="bx2-caption">注册于 {when(account.createdAt)}<br />上次登录 {account.lastLoginAt ? when(account.lastLoginAt) : '尚未登录'}</p>
                 <form className="bx2-pilot-actions" onSubmit={(event) => saveQuota(event, account.id)}>
-                  <label>总生成额度 <input aria-label={account.handle + ' 总生成额度'} type="number" name="quota" min={0} max={100}
+                  <label>总生成次数（含已占用） <input aria-label={account.handle + ' 总生成额度'} type="number" name="quota" min={0} max={100}
                     defaultValue={account.quota} key={account.quota} required /></label>
                   <button className="bx2-secondary" disabled={busy}>保存额度</button>
                 </form>
@@ -146,32 +234,76 @@ export default function InviteAdmin({ initial, shareUrl, styleNames }: {
     </section>
     <section className="bx2-index bx2-pilot-panel" aria-labelledby="invite-create-heading">
       <h2 id="invite-create-heading">发邀请码</h2>
+      <p>每个码限一个账号注册，7 天有效。新码仅在本页显示，刷新或再次发码前请先保存。</p>
       <form className="bx2-pilot-actions" onSubmit={saveQuota}>
-        <label>可生成张数 <input type="number" name="quota" min={1} max={100} defaultValue={3} required /></label>
+        <label>可生成次数 <input type="number" name="quota" min={1} max={100} defaultValue={3} required /></label>
         <button type="submit" className="bx2-primary" disabled={busy}>生成一次性邀请码</button>
       </form>
       {latest && <div className="bx2-pane bx2-pilot-form">
         <p>{shareUrl ? '把试用链接和邀请码一起发给朋友。' : '这个邀请码只在本机有效，请勿转发。'}有效期至 {when(latest.expiresAt)}。</p>
-        <label>新邀请码<input readOnly value={latest.code} onFocus={event => event.target.select()} /></label>
+        <label>新邀请码<input autoComplete="off" readOnly value={latest.code} onFocus={event => event.target.select()} /></label>
         {shareUrl ? <>
           <a href={shareUrl}>打开正式试用页</a>
-          <button type="button" className="bx2-secondary" onClick={() => void copyInvitation()}>复制链接和邀请码</button>
+          <button type="button" className="bx2-secondary" onClick={() => void update('copy')}>复制链接和邀请码</button>
           {shareText && <label>试用邀请<textarea readOnly rows={5} value={shareText} onFocus={event => event.target.select()} /></label>}
         </> : <a href={pilotInvitePath}>在本机打开试用页</a>}
       </div>}
     </section>
-    {!!overview.codes.length && <section className="bx2-index bx2-pilot-panel" aria-labelledby="invite-history-heading">
-      <h2 id="invite-history-heading">邀请码记录</h2>
-      <ul className="bx2-pilot-list">{overview.codes.map(code => {
+    <section className="bx2-index bx2-pilot-panel" aria-labelledby="invite-history-heading">
+      <div className="bx2-admin-heading">
+        <h2 id="invite-history-heading">邀请码记录</h2>
+        <select aria-label="邀请码状态" value={codeFilter} onChange={event => setCodeFilter(event.target.value)}>
+          {['全部','未使用','已使用','已过期','已撤销'].map(status => <option key={status}>{status}</option>)}
+        </select>
+      </div>
+      {!history.length && <p>{codes.length ? '没有符合条件的邀请码。' : '还没有发过邀请码。'}</p>}
+      <ul className="bx2-pilot-list">{history.map(code => {
         const account = code.account ? accountsByHandle.get(code.account) : undefined;
+        const status = codeStatus(code, now);
         return <li key={code.id}>
-          <span>{code.account ? '已用于 ' + code.account : code.revokedAt ? '已撤销' : '未使用'} · 发码时 {code.quota} 张 · 有效期至 {when(code.expiresAt)}
+          <span>{code.account ? '已用于 ' + code.account : status} · 发码时 {code.quota} 次
             {account && <> · 已占用 {account.used} 次 · 剩余 {Math.max(0, account.quota - account.used)} 次</>}
+            <small>发码 {when(code.createdAt)} · 到期 {when(code.expiresAt)}</small>
           </span>
-          {!code.account && !code.revokedAt && <button type="button" className="bx2-secondary" disabled={busy}
+          {status === '未使用' && <button type="button" className="bx2-secondary" disabled={busy}
             onClick={() => void update('revoke', { id: code.id })}>撤销邀请码</button>}
         </li>;
       })}</ul>
-    </section>}
+    </section>
+    <section className="bx2-index bx2-pilot-panel" aria-labelledby="invite-styles">
+      <div className="bx2-admin-heading">
+        <h2 id="invite-styles">摄影风格</h2>
+        <span>已上架 {styles.filter(style => style.visible).length} / {styles.length} 款</span>
+      </div>
+      <p>只列出配方可用的款式。下架后，访客不能再选择该款。</p>
+      <ul className="bx2-admin-styles">
+        {styles.map(style => {
+          const action = style.visible ? '下架' : '上架';
+          return <li key={style.id}>
+            <Portrait style={style} />
+            <div>
+              <small>{style.id} · {isP3Style(style.id) ? '新增款' : '原有款'}</small>
+              <strong>{style.name}</strong>
+              <span className="bx2-admin-status" data-enabled={style.visible}>{style.visible ? '已上架' : '已下架'}</span>
+            </div>
+            <button className="bx2-secondary" type="button" aria-label={action + ' ' + style.id} disabled={busy}
+              onClick={() => void update('visibility', { styleId: style.id, visible: !style.visible })}>{action}</button>
+          </li>;
+        })}
+      </ul>
+    </section>
+    <section className="bx2-index bx2-pilot-panel" aria-labelledby="invite-feedback">
+      <h2 id="invite-feedback">成片反馈</h2>
+      <p>近 7 天保存 {week.saved} 张，{votes(week.liked, week.unliked, week.saved)}。</p>
+      <ul className="bx2-pilot-list">{week.styles.map(style => <li key={style.styleId}>
+        <span>{styles.find(item => item.id === style.styleId)?.name ?? styleNames[style.styleId] ?? '历史款 ' + style.styleId} · {style.saved} 张 · {votes(style.liked, style.unliked, style.saved)}</span>
+        <span>{style.reviewers} 个账号评价，其中 {style.negativeReviewers} 个选过不像我</span>
+      </li>)}</ul>
+      <p className="bx2-caption">仅统计近 7 天保存且仍在库的试用成片。每张只计一次，未评价不计入像我比例。</p>
+    </section>
+    <section className="bx2-index bx2-pilot-panel" aria-labelledby="invite-costs">
+      <h2 id="invite-costs">全站费用</h2>
+      <Budget budget={overview.budget} />
+    </section>
   </div>;
 }

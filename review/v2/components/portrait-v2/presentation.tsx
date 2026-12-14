@@ -40,11 +40,15 @@ export function Portrait({ style, priority = false, decorative = false }: { styl
   return <img src={style.image} alt={decorative ? '' : style.name + '风格示范'} width={1344} height={1792} loading={priority ? 'eager' : 'lazy'} fetchPriority={priority ? 'high' : undefined} />;
 }
 
-export function PortraitGallery({ publicLanding = false }: { publicLanding?: boolean } = {}) {
+export function PortraitGallery({ publicLanding = false, styles = [] }: { publicLanding?: boolean; styles?: V2Style[] } = {}) {
+  const samples = publicLanding ? styles.map(style => ({
+    path: style.image, title: style.name, group: style.audience === 'male' ? '男' : '女',
+    href: '/experience-v2?style=' + style.id,
+  })) : gallery.map(sample => ({ ...sample, href: '' }));
   return <section className={publicLanding ? "bx2-index bx2-gallery bx2-public-gallery" : "bx2-index bx2-gallery"} id="new-samples" aria-labelledby="bx2-gallery-title">
     <h2 id="bx2-gallery-title">{publicLanding ? '职场肖像样片' : '新增肖像样片'}</h2>
     <p className="bx2-caption">{publicLanding
-      ? '样片为风格示范。受邀后可从六款风格中选择。'
+      ? '共 ' + styles.length + ' 款。点照片看大图，选好后拍同款。'
       : '这些样片供参考。开始创作可从下方六款风格中选择。'}</p>
     {publicLanding && <nav className="bx2-gallery-jump" aria-label="样片分类">
       <a href="#portrait-gallery-men">男士肖像</a><a href="#portrait-gallery-women">女士肖像</a>
@@ -52,8 +56,8 @@ export function PortraitGallery({ publicLanding = false }: { publicLanding?: boo
     {['男', '女'].map((group) => <div key={group} className="bx2-gallery-group"
       id={publicLanding ? (group === '男' ? 'portrait-gallery-men' : 'portrait-gallery-women') : undefined}>
       <h3>{group}士肖像</h3>
-      <div className="bx2-index-grid">{gallery.filter((sample) => sample.group === group).map((sample) => <figure key={sample.path}>
-        {publicLanding ? <GallerySample path={sample.path} title={sample.title} /> : <>
+      <div className="bx2-index-grid">{samples.filter((sample) => sample.group === group).map((sample) => <figure key={sample.path}>
+        {publicLanding ? <GallerySample href={sample.href} path={sample.path} title={sample.title} /> : <>
           <img src={sample.path} alt={sample.title + '肖像示范'} width={1344} height={1792} loading="lazy" />
           <figcaption>{sample.title}</figcaption>
         </>}

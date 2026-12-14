@@ -74,3 +74,8 @@ export function pilotDestination(value: string | null) {
   return url.origin === 'https://benxiang.invalid' && ['/experience-v2', '/experience-v2/works', '/experience-v2/admin'].includes(url.pathname)
     ? url.pathname + url.search : '/experience-v2';
 }
+
+export async function hiddenPilotStyles(db: D1Database): Promise<string[]> {
+  const result = await db.prepare('SELECT style_id FROM invite_pilot_hidden_styles').all<{style_id:string}>();
+  return result.results.map(row => row.style_id);
+}

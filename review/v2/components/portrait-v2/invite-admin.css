@@ -1,0 +1,37 @@
+.bx2-admin { font-variant-numeric:tabular-nums; --line:#d6dad5; --panel:#fff; --soft:#edf2ef }
+.bx2-admin nav { display:flex; flex-wrap:wrap; column-gap:clamp(14px,3vw,36px); margin-bottom:18px; border-block:1px solid var(--line) }
+.bx2-admin nav a { padding:12px 0; color:var(--accent); font-size:14px; font-weight:650; text-underline-offset:5px }
+.bx2-admin nav a:hover { text-decoration:underline }
+.bx2-admin .bx2-admin-heading { margin-bottom:10px; font-size:13px; color:var(--muted) }
+.bx2-admin .bx2-admin-heading h2,.bx2-admin h2[id] { margin:0; font-size:19px; color:var(--ink); scroll-margin-top:70px }
+.bx2-admin h2 + p,.bx2-admin .bx2-pilot-actions,.bx2-admin .bx2-ledger { margin-top:12px }
+.bx2-admin-message { position:sticky; top:0; z-index:2; padding:12px; color:var(--accent-ink); background:var(--accent) }
+.bx2-admin-message:has([role=alert]) { background:var(--error) }
+.bx2-ledger { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1px; padding:1px; background:var(--line) }
+.bx2-ledger div { background:var(--panel); padding:clamp(12px,1.6vw,22px) }
+.bx2-ledger dt,.bx2-admin small { display:block; color:var(--muted); font-size:13px }
+.bx2-ledger dd { margin:4px 0 0; color:var(--accent); font-weight:650; font-size:clamp(19px,2vw,26px); overflow-wrap:anywhere }
+.bx2-admin .bx2-pilot-list { max-height:24rem; overflow:auto; margin-top:10px }
+.bx2-admin .bx2-pilot-list li { padding:12px 8px; overflow-wrap:anywhere }
+.bx2-admin .bx2-pilot-list li:hover,.bx2-admin tbody tr:hover { background:var(--soft) }
+.bx2-admin .bx2-pilot-table td small { white-space:normal }
+.bx2-admin .bx2-admin-heading select,.bx2-admin textarea { border:1px solid var(--line); background:var(--panel); min-height:44px; padding:8px 12px; color:var(--ink) }
+.bx2-admin .bx2-pilot-form :is(input, textarea) { width:100%; min-width:0 }
+.bx2-admin .bx2-pilot-form label { min-width:0 }
+.bx2-admin .bx2-pilot-controls details summary { display:list-item; padding-block:7px }
+.bx2-admin .bx2-pilot-controls input { display:block; margin-top:6px }
+.bx2-admin .bx2-pilot-controls button { max-width:100% }
+.bx2-admin .bx2-pilot-panel { padding-bottom:28px }
+@media(max-width:760px) {
+  .bx2-ledger { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .bx2-admin nav { justify-content:space-between; column-gap:8px }
+  .bx2-admin nav a { font-size:13px }
+  .bx2-admin .bx2-admin-heading { gap:4px }
+  .bx2-admin .bx2-admin-filters label { flex:1 1 auto }
+  .bx2-admin .bx2-admin-filters select { width:100%; min-width:0 }
+}
+.bx2-admin-styles { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr)); column-gap:28px; list-style:none; padding:0; margin:14px 0 0 }
+.bx2-admin-styles li { display:grid; grid-template-columns:72px minmax(0,1fr) auto; gap:14px; align-items:center; border-top:1px solid var(--line); padding:12px 0 }
+.bx2-admin-styles img { width:72px; height:96px; object-fit:contain }
+.bx2-admin-styles strong { display:block; margin-block:3px }
+.bx2-admin-styles .bx2-admin-status { font-size:13px; color:var(--muted) }

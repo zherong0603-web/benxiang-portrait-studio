@@ -1,7 +1,11 @@
 import type { GenerationCapability, GenerationCost } from '../creation-contract';
 
 export const styleIds = ['F02', 'F01', 'F04', 'M03', 'M02', 'M01'] as const;
-export type StyleId = (typeof styleIds)[number];
+export const p3Ids = ['M14','B3','C5','M4','M15','M23','F2','03A','B1','F1','C2'] as const;
+export type StyleId = (typeof styleIds)[number] | (typeof p3Ids)[number];
+export function isP3Style(id: unknown): id is (typeof p3Ids)[number] {
+  return typeof id === 'string' && p3Ids.some(value => value === id);
+}
 export type Theme = 'studio' | 'lookbook';
 export type Stage = 'home' | 'style' | 'upload' | 'creation';
 
@@ -52,7 +56,7 @@ export class GatewayError extends Error {
   constructor(readonly status: number, message: string, readonly uncertain = false) { super(message); }
 }
 export function isV2Style(id: unknown): id is StyleId {
-  return typeof id === 'string' && styleIds.some((style) => style === id);
+  return isP3Style(id) || styleIds.some((style) => style === id);
 }
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 export const isCreationId = (id: unknown): id is string => typeof id === 'string' && uuid.test(id);

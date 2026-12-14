@@ -1,3 +1,5 @@
+import type { V2Style } from './contract';
+
 export type PilotAccountSummary = {
   id: string; handle: string; quota: number; used: number; saved: number; enabled: number;
   uploaded: number; created: number; liked: number; unliked: number;
@@ -5,7 +7,7 @@ export type PilotAccountSummary = {
 };
 
 export type PilotCodeSummary = {
-  id: string; quota: number; expiresAt: number; revokedAt: number | null; account: string | null;
+  id: string; quota: number; createdAt: number; expiresAt: number; revokedAt: number | null; account: string | null;
 };
 
 type StyleSummary = { styleId: string; reviewers: number; negativeReviewers: number; saved: number; liked: number; unliked: number };
@@ -13,6 +15,14 @@ export type PilotWeek = {
   since: number; until: number; newAccounts: number; saved: number;
   liked: number; unliked: number; styles: StyleSummary[];
 };
+
+export type AdminStyle = V2Style & { visible: boolean };
+
+export async function pilotAdminStyles(db: D1Database, catalogue: V2Style[]): Promise<AdminStyle[]> {
+  const rows = await db.prepare('SELECT style_id FROM invite_pilot_hidden_styles').all<{style_id: string}>();
+  const hidden = new Set(rows.results.map(row => row.style_id));
+  return catalogue.map(style => ({ ...style, visible: !hidden.has(style.id) }));
+}
 
 export async function pilotAdminOverview(db: D1Database, until = Date.now()) {
   const since = until - 7 * 86400000;
@@ -29,7 +39,7 @@ export async function pilotAdminOverview(db: D1Database, until = Date.now()) {
           ON r.id='pilot-likeness:' || e.asset_id AND r.owner_id=e.owner_id AND r.asset_id=e.asset_id
         GROUP BY e.owner_id
       ) v ON v.owner_id=a.id WHERE a.is_admin=0 ORDER BY a.created_at DESC`).all<PilotAccountSummary>(),
-    db.prepare(`SELECT c.hash id, c.quota_calls quota, c.expires_at expiresAt, c.revoked_at revokedAt, a.handle account
+    db.prepare(`SELECT c.hash id, c.quota_calls quota, c.created_at createdAt, c.expires_at expiresAt, c.revoked_at revokedAt, a.handle account
       FROM invite_pilot_codes c LEFT JOIN invite_pilot_accounts a ON a.code_hash=c.hash
       WHERE c.is_admin=0 ORDER BY c.created_at DESC`).all<PilotCodeSummary>(),
     // Same cohort for the numerator and denominator. Older portraits rated today

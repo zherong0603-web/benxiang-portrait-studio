@@ -6,7 +6,8 @@ import { InviteAdminAuth } from '@/components/portrait-v2/invite-admin-auth';
 import { Frame, StageTitle } from '@/components/portrait-v2/presentation';
 import { publicPortraitCatalogue } from '@/lib/public-catalogue';
 import { generationBudgetSummary } from '@/lib/generation-budget';
-import { pilotAdminOverview } from '@/lib/portrait-v2/invite-admin';
+import { inviteStyles } from '@/lib/portrait-v2/invite-catalogue';
+import { pilotAdminOverview, pilotAdminStyles } from '@/lib/portrait-v2/invite-admin';
 import { adminLoginConfigured, readAdminSession } from '@/lib/portrait-v2/invite-admin-session';
 import { invitePilotEnabled } from '@/lib/portrait-v2/invite-pilot';
 
@@ -26,12 +27,14 @@ export default async function PilotAdminPage() {
     </section>
   </Frame>;
 
-  const [overview, budget] = await Promise.all([pilotAdminOverview(env.DB), generationBudgetSummary(env.DB, env)]);
+  const [overview, budget, styles] = await Promise.all([
+    pilotAdminOverview(env.DB), generationBudgetSummary(env.DB, env), pilotAdminStyles(env.DB, await inviteStyles(env, true)),
+  ]);
   return <Frame theme="studio" design={false} demo={false} admin localInvitePreview={!shareUrl}>
     <div className="bx2-admin-heading">
       <StageTitle title="试用管理" />
       <InviteAdminAuth signedIn />
     </div>
-    <InviteAdmin shareUrl={shareUrl} styleNames={Object.fromEntries(publicPortraitCatalogue().map(style => [style.id, style.name]))} initial={{ ...overview, budget }} />
+    <InviteAdmin shareUrl={shareUrl} styleNames={Object.fromEntries(publicPortraitCatalogue().map(style => [style.id, style.name]))} initial={{ ...overview, budget, styles }} />
   </Frame>;
 }

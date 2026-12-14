@@ -2,7 +2,7 @@
 
 import { useRef } from 'react';
 
-export function GallerySample({ path, title }: { path: string; title: string }) {
+export function GallerySample({ path, title, href }: { href: string; path: string; title: string }) {
   const preview = useRef<HTMLDialogElement>(null);
 
   return <>
@@ -11,6 +11,7 @@ export function GallerySample({ path, title }: { path: string; title: string }) 
       <img src={path} alt={title + '肖像示范'} width={1344} height={1792} loading="lazy" />
       <span>{title}</span>
     </button>
+    <a href={href} className="bx2-match" aria-label={'拍同款 ' + title}>拍同款</a>
     <dialog ref={preview} className="bx2-gallery-preview" aria-label={title}
       onClick={(event) => {
         if (event.target === event.currentTarget) event.currentTarget.close();
@@ -21,6 +22,7 @@ export function GallerySample({ path, title }: { path: string; title: string }) 
           <form method="dialog"><button className="bx2-quiet" type="submit">关闭</button></form>
         </div>
         <img src={path} alt={title + '肖像示范大图'} width={1344} height={1792} loading="lazy" />
+        <a className="bx2-primary" href={href}>我要拍同款</a>
       </div>
     </dialog>
   </>;

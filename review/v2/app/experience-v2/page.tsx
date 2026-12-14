@@ -9,5 +9,5 @@ export default async function ExperienceV2({ searchParams }: { searchParams: Pro
   const resultId = id && isCreationId(asset) ? asset : undefined;
   const styleId = !id && isV2Style(style) ? style : undefined;
   const page = await portraitV2Page('/experience-v2' + (id ? '?session=' + id + (resultId ? '&asset=' + resultId : '') : styleId ? '?style=' + styleId : ''));
-  return <PortraitV2 {...page} startSessionId={id} startAssetId={resultId} startStyleId={styleId} />;
+  return <PortraitV2 {...page} startSessionId={id} startAssetId={resultId} startStyleId={page.styles.some(item => item.id === styleId) ? styleId : undefined} />;
 }

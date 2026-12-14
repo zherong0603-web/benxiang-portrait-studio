@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { GenerationCapability } from '@/lib/creation-contract';
 import {
-  creationState, feeFor, fileIssue, GatewayError, isCreationId, isV2Style, money, previewCapability,
+  creationState, feeFor, fileIssue, GatewayError, isCreationId, isP3Style, isV2Style, money, previewCapability,
   type PortraitGateway, type Stage, type StyleId, type Theme, type V2Creation, type V2Decision, type V2Draft, type V2Reference, type V2Style,
 } from '@/lib/portrait-v2/contract';
 import { makePrototype } from '@/lib/portrait-v2/prototype';
@@ -36,7 +36,7 @@ type Props = {
 };
 
 function draftFor(previous: V2Draft | null, id: StyleId, photos: V2Reference[]): V2Draft {
-  const references = photos.map(({ id, role }) => ({ id, role }));
+  const references = photos.filter(photo => !isP3Style(id) || photo.role === 'anchor').map(({ id, role }) => ({ id, role }));
   if (previous?.styleId === id && JSON.stringify(previous.references) === JSON.stringify(references)) return previous;
   return { styleId: id, references, idempotencyKey: crypto.randomUUID() };
 }
@@ -83,7 +83,9 @@ function pendingDraft(raw: string | null): V2Draft | null {
 }
 
 export default function PortraitV2(props: Props) {
-  const { styles, theme = 'studio', design = false, demo, pilot, signedIn, ownerKey, signInHref, startSessionId, startAssetId, startStyleId } = props;
+  const { styles: catalogue, theme = 'studio', design = false, demo, pilot, signedIn, ownerKey, signInHref, startSessionId, startAssetId, startStyleId } = props;
+  const [removed, setRemoved] = useState<StyleId[]>([]);
+  const styles = useMemo(() => catalogue.filter(item => !removed.includes(item.id)), [catalogue, removed]);
   const isAuthenticated = signedIn || design;
   const gateway = useMemo<PortraitGateway>(() => design ? makePrototype(styles) : makePortraitGateway(styles, { pilotOwner: pilot && ownerKey || undefined }), [design, styles, pilot, ownerKey]);
   const draftStore = ownerKey && !design ? 'benxiang-v2-draft:' + ownerKey : null;
@@ -108,7 +110,7 @@ export default function PortraitV2(props: Props) {
   } | null>(null);
   const [prototypeFeedback, setPrototypeFeedback] = useState<V2Decision | null>(null);
   const [notice, setNotice] = useState('');
-  const [trialCheck, setTrialCheck] = useState<{ key: string; status: 'available' | 'unavailable' | 'unknown' } | null>(null);
+  const [trialCheck, setTrialCheck] = useState<{ key: string; remaining?: number; status: 'available' | 'unavailable' | 'unknown' } | null>(null);
   const lock = useRef(false);
   const workingDraft = useRef<V2Draft | null>(null);
   const focusOnStep = useRef(false);
@@ -210,7 +212,8 @@ export default function PortraitV2(props: Props) {
         if (abort.signal.aborted) return;
         const available = reply && typeof reply === 'object' && 'available' in reply ? reply.available : undefined;
         const status = available === true ? 'available' : available === false ? 'unavailable' : 'unknown';
-        setTrialCheck({ key: trialKey, status });
+        const remaining = reply && typeof reply === 'object' && 'remaining' in reply ? reply.remaining : null;
+        setTrialCheck({ key: trialKey, status, remaining: typeof remaining === 'number' && Number.isSafeInteger(remaining) && remaining >= 0 ? remaining : undefined });
       }).catch(() => {
         if (!abort.signal.aborted) setTrialCheck({ key: trialKey, status: 'unknown' });
       }).finally(() => clearTimeout(timeout));
@@ -255,6 +258,17 @@ export default function PortraitV2(props: Props) {
     try {
       session = await gateway.createCreation(draft);
     } catch (error) {
+      if (pilot && error instanceof GatewayError && (error.status === 410 ||
+        (error.status === 400 && !styles.some(item => item.id === draft.styleId)))) {
+        if (draftStore) forget(draftStore);
+        workingDraft.current = null;
+        setRemoved(previous => [...previous, draft.styleId]);
+        setSelected(null);
+        setFilter('all');
+        move('style');
+        setIssue('这款已下架，请另选一款。');
+        return;
+      }
       // The original create API returns 400 only before saving. For every
       // ambiguous outcome keep exactly the same draft and key for reconciliation.
       if (error instanceof GatewayError && error.status === 400) {
@@ -384,19 +398,22 @@ export default function PortraitV2(props: Props) {
     {requiresLogin && step === 'creation' && <div className="bx2-status">{login}</div>}
     {step === 'home' && <Home theme={theme} styles={gateway.listStyles()} choose={choose} />}
     {step === 'style' && <section>
+      {pilot && !styles.length ? <><StageTitle title="暂时没有可选的风格">已保存的作品仍可查看和下载。</StageTitle>
+        <a href="/experience-v2/works" className="bx2-primary">查看我的作品</a></> : <>
       <StageTitle title="选一个摄影风格">每次只创作一张。样片展示风格，与上传的本人照片分开。</StageTitle>
       <div className="bx2-filters" role="group" aria-label="风格筛选">
-        {([['all', '全部六款'], ['female', '女款示范'], ['male', '男款示范']] as const).map(([key, label]) =>
+        {([['all', pilot ? '全部 ' + styles.length + ' 款' : '全部六款'], ['female', '女款示范'], ['male', '男款示范']] as const).map(([key, label]) =>
           <button type="button" key={key} aria-pressed={filter === key} onClick={() => {
             setFilter(key);
             if (key !== 'all' && currentStyle?.audience !== key) setSelected(null);
           }}>{label}</button>)}
       </div>
       <fieldset className="bx2-fieldset"><legend className="sr-only">选择一款</legend><StyleChoice styles={styles.filter((item) => filter === 'all' || item.audience === filter)} selected={selected} onSelect={setSelected} /></fieldset>
-      <div className="bx2-actions">{pilot ? <a href="/" className="bx2-back">返回首页</a> : <button type="button" className="bx2-back" onClick={() => move('home')}>返回首页</button>}<p>{selected ? '已选：' + styles.find((item) => item.id === selected)?.name : '请选择一款'}</p><button type="button" className="bx2-primary" disabled={!selected || !!pending} onClick={() => move('upload')}>继续上传</button></div>
+      <div className="bx2-actions">{pilot ? <a href="/" className="bx2-back">返回首页</a> : <button type="button" className="bx2-back" onClick={() => move('home')}>返回首页</button>}<p>{selected ? '已选：' + styles.find((item) => item.id === selected)?.name : '请选择一款'}</p><button type="button" className="bx2-primary" disabled={!selected || !!pending} onClick={() => move('upload')}>继续上传</button></div></>}
     </section>}
     {step === 'upload' && <section className={pilot ? "bx2-flow bx2-upload-studio" : "bx2-flow"}>
       <StageTitle title="上传一张清楚的正面照">{pilot ? '面向窗户拍，双眼看镜头，脸两边都要亮。想保留眼镜就戴着拍。' : '脸部清楚、光线均匀即可。侧面照可选。'}</StageTitle>
+      {pilot && trialCheck?.key === trialKey && trialCheck?.remaining !== undefined && <p className="bx2-trial-count">剩余 {trialCheck.remaining} 次试用机会</p>}
       <div className="bx2-layout">
         <div className={pilot ? "bx2-pane bx2-pilot-photo-pane" : "bx2-pane"}>
           {!pilot && <h2>主照</h2>}
@@ -414,8 +431,8 @@ export default function PortraitV2(props: Props) {
               <label htmlFor="bx2-photo">{pilot && <span className="bx2-picker-mark" aria-hidden="true">+</span>}{pilot && anchor ? '换一张正面照' : '选择正面主照'}</label><input id="bx2-photo" type="file" name="portrait-anchor" accept={acceptedTypes} aria-describedby={fileError ? "bx2-photo-guide bx2-photo-error" : "bx2-photo-guide"} aria-invalid={!!fileError} disabled={!consent || !!busy || !!pending} onChange={(e) => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void upload(file, 'anchor'); }} /><p id="bx2-photo-guide">JPG、PNG 或 WebP，单张不超过 10&nbsp;MB。{(design || demo) && '演示请勿上传真人照片。'}</p></div>
             {(design || demo) && <button type="button" className="bx2-quiet" disabled={!consent || !!busy || !!pending} onClick={() => void demoReference().then((file) => upload(file, 'anchor')).catch(() => setFileError('演示文件暂不可用，请选择非真实人物的测试图片。'))}>使用演示照片</button>}
             {fileError && <p className="bx2-alert" id="bx2-photo-error" role="alert">{fileError}</p>}
-            {photos.some((photo) => !pilot || photo.role === 'angle') && <ul className="bx2-reference-list">{photos.filter((photo) => !pilot || photo.role === 'angle').map((photo) => <li key={photo.id}><img src={photo.url} width={42} height={52} alt="" loading="lazy" /><span>{photo.role === 'anchor' ? '正面主照' : '辅助照'}：{photo.name}</span><button type="button" className="bx2-quiet" disabled={!!busy || !!pending} aria-label={'移除' + photo.name} onClick={() => removeReference(photo)}>移除</button></li>)}</ul>}
-            <details><summary>添加辅助照（可选）</summary><div className="bx2-upload"><label htmlFor="bx2-extra">选择同一人的辅助照片</label><input id="bx2-extra" type="file" name="portrait-angle" accept={acceptedTypes} disabled={!consent || !photos.some((photo) => photo.role === 'anchor') || photos.length >= 3 || !!busy || !!pending} onChange={(e) => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void upload(file, 'angle'); }} /><p>先上传正面主照，再选同一人的照片。更换或移除主照会清空本次的辅助照。</p></div></details>
+            {!isP3Style(styleId) && photos.some((photo) => !pilot || photo.role === 'angle') && <ul className="bx2-reference-list">{photos.filter((photo) => !pilot || photo.role === 'angle').map((photo) => <li key={photo.id}><img src={photo.url} width={42} height={52} alt="" loading="lazy" /><span>{photo.role === 'anchor' ? '正面主照' : '辅助照'}：{photo.name}</span><button type="button" className="bx2-quiet" disabled={!!busy || !!pending} aria-label={'移除' + photo.name} onClick={() => removeReference(photo)}>移除</button></li>)}</ul>}
+            {!isP3Style(styleId) && <details><summary>添加辅助照（可选）</summary><div className="bx2-upload"><label htmlFor="bx2-extra">选择同一人的辅助照片</label><input id="bx2-extra" type="file" name="portrait-angle" accept={acceptedTypes} disabled={!consent || !photos.some((photo) => photo.role === 'anchor') || photos.length >= 3 || !!busy || !!pending} onChange={(e) => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''; void upload(file, 'angle'); }} /><p>先上传正面主照，再选同一人的照片。更换或移除主照会清空本次的辅助照。</p></div></details>}
             {!design && <p className="bx2-caption">移除只会把照片从本次创作拿掉。管理已保存照片，请前往<a href={pilot ? "/experience-v2/invite" : "/studio/archive"}>{pilot ? "我的账号" : "原工作台"}</a>。</p>}
           </>}
         </div>

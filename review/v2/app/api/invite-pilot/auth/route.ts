@@ -1,10 +1,11 @@
 import { env } from 'cloudflare:workers';
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from '@simplewebauthn/server';
 import { ApiError, body, json, run } from '@/lib/server';
+import { registerPilotPassword, reservePasswordAttempt, validPilotPassword, verifyPilotPassword } from '@/lib/portrait-v2/invite-password';
 import { generationCapability } from '@/lib/generation';
 import { isV2Style } from '@/lib/portrait-v2/contract';
 import {
-  endPilotSession, fromBase64URL, invitePilotEnabled, pilotHash, pilotSetCookie, pilotToken, readPilotIdentity, startPilotSession, toBase64URL,
+  endPilotSession, fromBase64URL, invitePilotEnabled, pilotHash, pilotSetCookie, pilotToken, pilotUsage, readPilotIdentity, startPilotSession, toBase64URL,
 } from '@/lib/portrait-v2/invite-pilot';
 
 export const dynamic = 'force-dynamic';
@@ -62,8 +63,11 @@ export async function GET(request: Request) {
     if (!isV2Style(style)) throw new ApiError(400, '请选择一个摄影风格');
     const identity = await readPilotIdentity(env, request.headers.get('cookie'));
     if (!identity) throw new ApiError(401, '请先登录');
-    const capability = await generationCapability(env.DB, env, identity.userId);
-    return json({ available: capability.configured && capability.eligibleStyleIds?.includes(style) === true });
+    const [capability, usage] = await Promise.all([
+      generationCapability(env.DB, env, identity.userId), pilotUsage(env.DB, identity.userId),
+    ]);
+    const remaining = usage?.enabled ? Math.max(0, usage.quota - usage.used) : 0;
+    return json({ available: remaining > 0 && capability.configured && capability.eligibleStyleIds?.includes(style) === true, remaining });
   });
 }
 
@@ -86,13 +90,24 @@ export async function POST(request: Request) {
     }
     await gateRate(db, request, now);
 
-    if (input.action === 'begin-register') {
+    const passwordLogin = input.action === 'password-login';
+    const passwordRegister = input.action === 'password-register';
+    if (input.action === 'begin-register' || passwordRegister || passwordLogin) {
       const handle = typeof input.handle === 'string' ? input.handle.trim().toLowerCase() : '';
       if (!/^[a-z0-9][a-z0-9_-]{2,23}$/.test(handle)) throw new ApiError(400, '账号名须为 3 到 24 位字母、数字、短横线或下划线');
+      if (passwordLogin || passwordRegister) {
+        if (!validPilotPassword(input.password)) throw new ApiError(400, '密码请填 12 到 128 个字符，不能全是空格');
+        if (passwordLogin) {
+          if (!await reservePasswordAttempt(db, await pilotHash(handle), now)) throw new ApiError(429, '操作过于频繁，请稍等一分钟');
+          const id = await verifyPilotPassword(db, handle, input.password);
+          if (!id) throw new ApiError(401, '账号或密码错误');
+          return authenticated(db, id);
+        }
+      }
       const code = typeof input.code === 'string' ? input.code.trim() : '';
       if (!/^[A-Za-z0-9_-]{24}$/.test(code)) throw new ApiError(400, '邀请码无效或已到期');
       const codeHash = await pilotHash(code);
-      if (bootstrapHash === codeHash) {
+      if (bootstrapHash === codeHash && !passwordRegister) {
         await db.prepare(`INSERT OR IGNORE INTO invite_pilot_codes(hash,quota_calls,expires_at,created_at,is_admin)
           SELECT ?,1,?,?,1 WHERE NOT EXISTS(SELECT 1 FROM invite_pilot_accounts WHERE is_admin=1)
           ON CONFLICT(hash) DO UPDATE SET expires_at=excluded.expires_at WHERE is_admin=1 AND revoked_at IS NULL`)
@@ -101,8 +116,17 @@ export async function POST(request: Request) {
       const eligible = await db.prepare(`SELECT 1 FROM invite_pilot_codes c
         WHERE c.hash=? AND c.revoked_at IS NULL AND c.expires_at>? AND (c.is_admin=0 OR c.hash=?)
         AND NOT EXISTS (SELECT 1 FROM invite_pilot_accounts WHERE code_hash=c.hash)`)
-        .bind(codeHash, now, bootstrapHash).first();
+        .bind(codeHash, now, passwordRegister ? '' : bootstrapHash).first();
       if (!eligible) throw new ApiError(400, '邀请码无效或已到期');
+      if (await db.prepare('SELECT 1 FROM invite_pilot_accounts WHERE handle=?').bind(handle).first()) {
+        throw new ApiError(409, '账号名已被占用，请换一个。邀请码可以继续用。');
+      }
+      if (passwordRegister) {
+        if (!await reservePasswordAttempt(db, await pilotHash(handle), now)) throw new ApiError(429, '操作过于频繁，请稍等一分钟');
+        const id = await registerPilotPassword(db, handle, codeHash, input.password);
+        if (!id) throw new ApiError(409, '邀请码已失效或账号名已被占用');
+        return authenticated(db, id);
+      }
       const accountId = 'pilot-' + crypto.randomUUID();
       const options = await generateRegistrationOptions({
         rpName: '本相肖像工作室', rpID, userName: handle, userID: new TextEncoder().encode(accountId),

@@ -15,13 +15,21 @@ async function authenticate<T = { ok: true }>(action: string, values: Record<str
 export default function InviteLogin({ signedIn, destination, inWeChat }: { signedIn: boolean; destination: string; inWeChat: boolean }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
-  async function run(action: 'register' | 'login' | 'logout', data?: FormData) {
+  const [loginNotice, setLoginNotice] = useState(false);
+  const [usePasskey, setUsePasskey] = useState(false);
+  async function run(action: 'register' | 'login' | 'password-register' | 'password-login' | 'logout', data?: FormData) {
     setBusy(true);
     setNotice('');
+    setLoginNotice(action === 'login' || action === 'password-login');
     try {
       if (action === 'logout') {
         await authenticate('logout');
         window.location.assign('/experience-v2/invite');
+        return;
+      }
+      if (action === 'password-register' || action === 'password-login') {
+        await authenticate(action, { handle: data?.get('handle'), password: data?.get('password'), code: data?.get('code') });
+        window.location.assign(destination);
         return;
       }
       if (!browserSupportsWebAuthn()) throw new Error('请用支持通行密钥的浏览器打开，例如手机或电脑系统浏览器。');
@@ -37,7 +45,8 @@ export default function InviteLogin({ signedIn, destination, inWeChat }: { signe
       }
       window.location.assign(destination);
     } catch (error) {
-      const message = error instanceof Error && error.name === 'Error' ? error.message : '设备验证未完成，请重试。';
+      const message = error instanceof Error && error.name === 'Error' ? error.message
+        : action === 'login' || action === 'register' ? '设备验证未完成，请重试。' : '请求未完成，请检查网络后重试。';
       setNotice(message === '邀请码无效或已到期'
         ? '邀请码不能使用。请联系发码人领取新码。已注册的朋友可登录原账号。'
         : message);
@@ -57,30 +66,41 @@ export default function InviteLogin({ signedIn, destination, inWeChat }: { signe
     } catch (error) { setNotice(error instanceof Error ? error.message : '删除未完成'); }
     finally { setBusy(false); }
   }
-  const register = (event: FormEvent<HTMLFormElement>) => {
+  const submit = (action: 'register' | 'password-register' | 'password-login') => (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!busy) void run('register', new FormData(event.currentTarget));
+    if (!busy) void run(action, new FormData(event.currentTarget));
   };
+  const alert = notice && <p className="bx2-alert" role="alert">{notice}</p>;
   return <>
     {inWeChat && <p className="bx2-status">微信内如无法注册、登录或下载，请点右上角「在浏览器打开」，继续体验。</p>}
-    {notice && <p className="bx2-alert" role="alert">{notice}</p>}
+    {signedIn && alert}
     {signedIn ? <div className="bx2-pilot-actions">
       <a className="bx2-primary" href={destination}>继续创作</a>
       <button className="bx2-secondary" disabled={busy} onClick={() => void run('logout')}>退出登录</button>
       <button className="bx2-secondary" disabled={busy} onClick={() => void deletePhotos()}>删除我的照片和作品</button>
     </div> : <div className="bx2-pilot-columns">
-      <form method="post" action="/api/invite-pilot/auth" className="bx2-pane bx2-pilot-form" onSubmit={register}>
+      <form method="post" action="/api/invite-pilot/auth" className="bx2-pane bx2-pilot-form" onSubmit={submit(usePasskey ? 'register' : 'password-register')}>
         <h2>用邀请码注册</h2>
         <label>邀请码<input name="code" required autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={24} /></label>
         <label>账号名<input name="handle" required autoComplete="username" autoCapitalize="none" spellCheck={false} minLength={3} maxLength={24} /></label>
-        <p className="bx2-caption">账号名使用字母或数字。注册时会请设备设置通行密钥。</p>
+        <p className="bx2-caption">账号名用 3 到 24 位字母或数字，也可以在中间或结尾加短横线、下划线。</p>
+        {usePasskey
+          ? <p>请按设备提示保存通行密钥。</p>
+          : <label>设置密码<input name="password" type="password" required minLength={12} maxLength={128} autoComplete="new-password" placeholder="12 到 128 个字符" /></label>}
+        {!loginNotice && alert}
         <button className="bx2-primary" disabled={busy} type="submit">注册并登录</button>
+        <button className="bx2-secondary" disabled={busy} type="button" onClick={() => { setUsePasskey(!usePasskey); setNotice(''); }}>
+          {usePasskey ? '改用密码注册' : '改用通行密钥注册'}
+        </button>
       </form>
-      <section className="bx2-pane bx2-pilot-form">
+      <form method="post" action="/api/invite-pilot/auth" className="bx2-pane bx2-pilot-form" onSubmit={submit('password-login')}>
         <h2>已有本相账号</h2>
-        <p>用注册时保存的通行密钥登录，继续创作或查看作品。</p>
-        <button className="bx2-secondary" disabled={busy} onClick={() => void run('login')}>用通行密钥登录</button>
-      </section>
+        <label>登录账号<input name="handle" required autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={24} /></label>
+        <label>密码<input name="password" type="password" required maxLength={128} autoComplete="current-password" /></label>
+        {loginNotice && alert}
+        <button className="bx2-primary" disabled={busy} type="submit">登录</button>
+        <button className="bx2-secondary" type="button" disabled={busy} onClick={() => void run('login')}>用通行密钥登录</button>
+      </form>
     </div>}
   </>;
 }
