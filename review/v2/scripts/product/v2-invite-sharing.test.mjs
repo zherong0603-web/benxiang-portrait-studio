@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { publicPilotInvitation } from '../../lib/portrait-v2/invite-sharing.ts';
 
-test('invite links use the configured public HTTPS origin and never include a code', () => {
+test('invite links open the sample gallery, use the configured public HTTPS origin and never include a code', () => {
   const origin = 'https://portrait.example.com';
-  const inviteUrl = origin + '/experience-v2/invite';
+  const inviteUrl = origin + '/';
   assert.equal(publicPilotInvitation(origin), inviteUrl);
 });
 

@@ -1,5 +1,7 @@
 'use client';
 
+import { recheckPilotOwner } from '@/lib/portrait-v2/pilot-session';
+import { announcePilotChange } from './pilot-boundary';
 import { useInteractive } from './use-interactive';
 
 import { browserSupportsWebAuthn, startAuthentication, startRegistration, type PublicKeyCredentialCreationOptionsJSON, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
@@ -9,12 +11,18 @@ async function authenticate<T = { ok: true }>(action: string, values: Record<str
   const response = await fetch('/api/invite-pilot/auth', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...values }),
   });
+  if (action === 'logout' && response.status === 401) recheckPilotOwner();
   const reply = await response.json() as T & { error?: string };
   if (!response.ok) throw new Error(reply.error ?? '登录请求未完成');
+  if (['password-register', 'password-login', 'finish-register', 'finish-login', 'logout'].includes(action)) announcePilotChange();
   return reply;
 }
 
-export default function InviteLogin({ initialLogin = false, signedIn, destination, inWeChat }: { initialLogin?: boolean; signedIn: boolean; destination: string; inWeChat: boolean }) {
+type Account = { name: string; owner: string; pending: boolean; unused: { id: string; name: string }[] };
+
+export default function InviteLogin({ initialLogin = false, account, destination, inWeChat }: { initialLogin?: boolean; account: Account | null; destination: string; inWeChat: boolean }) {
+  const [unused, setUnused] = useState(account?.unused ?? []);
+  const [pending, setPending] = useState(account?.pending ?? false);
   const [busy, setBusy] = useState(false);
   const interactive = useInteractive();
   const [login, setLogin] = useState(initialLogin);
@@ -27,7 +35,7 @@ export default function InviteLogin({ initialLogin = false, signedIn, destinatio
     setLoginNotice(action === 'login' || action === 'password-login');
     try {
       if (action === 'logout') {
-        await authenticate('logout');
+        await authenticate('logout', { pageOwner: account?.owner });
         window.location.assign('/experience-v2/invite');
         return;
       }
@@ -57,18 +65,31 @@ export default function InviteLogin({ initialLogin = false, signedIn, destinatio
       setBusy(false);
     }
   }
-  async function deletePhotos() {
-    if (busy || !window.confirm('确定永久删除这个账号的全部照片和作品？')) return;
+  async function managePhotos(action: 'all' | 'one' | 'retry', photo?: Account['unused'][number]) {
+    if (!account || busy) return;
+    const retry = action === 'retry';
+    if (!retry && !window.confirm('账号 ' + account.name + '，确定永久删除' +
+      (photo ? '原照「' + photo.name + '」' : '全部原照、作品和创作记录') + '？删除后无法找回。')) return;
     setBusy(true);
+    setNotice('');
     try {
-      const response = await fetch('/api/studio', {
-        method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: 'DELETE_ALL' }),
+      const path = retry ? '/api/privacy/cleanup' : photo ? '/api/assets/' + encodeURIComponent(photo.id) : '/api/studio';
+      const response = await fetch(path, {
+        method: retry ? 'POST' : 'DELETE',
+        headers: { 'Content-Type': 'application/json', 'X-Portrait-Owner': account.owner },
+        body: action === 'all' ? JSON.stringify({ confirm: 'DELETE_ALL' }) : undefined,
       });
-      const result = await response.json() as { error?: string; deleted?: boolean };
-      if (!response.ok || !result.deleted) throw new Error(result.error ?? '删除未完成');
-      setNotice('照片和作品已移出你的账号。');
-    } catch (error) { setNotice(error instanceof Error ? error.message : '删除未完成'); }
-    finally { setBusy(false); }
+      if (response.status === 401) recheckPilotOwner();
+      const result = await response.json() as { error?: string; deleted?: boolean; cleanupPending?: boolean };
+      if (!response.ok || (!retry && !result.deleted) || typeof result.cleanupPending !== 'boolean') {
+        throw new Error(result.error ?? '还不能确认结果，请刷新后核对。');
+      }
+      if (!retry) setUnused(items => photo ? items.filter(item => item.id !== photo.id) : []);
+      setPending(result.cleanupPending);
+      setNotice(result.cleanupPending ? '' : retry ? '文件已清理。' : photo ? '原照已删除。' : '照片和作品已删除。');
+    } catch (error) {
+      setNotice(error instanceof Error && error.name === 'Error' ? error.message : '连接中断，请刷新后核对。');
+    } finally { setBusy(false); }
   }
   const submit = (action: 'register' | 'password-register' | 'password-login') => (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -77,12 +98,35 @@ export default function InviteLogin({ initialLogin = false, signedIn, destinatio
   const alert = notice && <p className="bx2-alert" role="alert">{notice}</p>;
   return <>
     {inWeChat && <p className="bx2-status">微信内如无法注册、登录或下载，请点右上角「在浏览器打开」，继续体验。</p>}
-    {signedIn && alert}
-    {signedIn ? <div className="bx2-pilot-actions">
-      <a className="bx2-primary" href={destination}>继续创作</a>
-      <button className="bx2-secondary" disabled={!interactive || busy} onClick={() => void run('logout')}>退出登录</button>
-      <button className="bx2-secondary" disabled={!interactive || busy} onClick={() => void deletePhotos()}>删除我的照片和作品</button>
-    </div> : <div className="bx2-access-panel">
+    {account && alert}
+    {account ? <>
+      <div className="bx2-pilot-actions">
+        <a className="bx2-primary" href={destination}>继续创作</a>
+        <button className="bx2-secondary" disabled={!interactive || busy} onClick={() => void run('logout')}>退出登录</button>
+      </div>
+      <section className="bx2-privacy">
+        <h2>照片管理</h2>
+        {pending && <div className="bx2-status" role="status">
+          照片已移出账号，仍有文件待清理。
+          <button className="bx2-quiet" disabled={!interactive || busy} onClick={() => void managePhotos('retry')}>重试清理</button>
+        </div>}
+        <p className="bx2-caption">未用于创作的原照可单独删除。已用于创作的照片会随作品保留。</p>
+        {unused.length > 0 && <details>
+          <summary>查看未使用的原照（{unused.length} 张）</summary>
+          {unused.map(photo => <div key={photo.id} className="bx2-idle-photo">
+            <img src={'/api/assets/' + photo.id} alt="" loading="lazy" width="48" height="64" />
+            <span>{photo.name}</span>
+            <button className="bx2-quiet" aria-label={'删除原照 ' + photo.name} disabled={!interactive || busy}
+              onClick={() => void managePhotos('one', photo)}>删除</button>
+          </div>)}
+        </details>}
+        <details>
+          <summary>删除全部创作数据</summary>
+          <p className="bx2-caption">将永久删除 {account.name} 的所有原照、作品和创作记录。账号和已用次数会保留。</p>
+          <button className="bx2-quiet" disabled={!interactive || busy} onClick={() => void managePhotos('all')}>删除我的照片和作品</button>
+        </details>
+      </section>
+    </> : <div className="bx2-access-panel">
       <div className="bx2-modes" role="group" aria-label="账号入口">
         {['邀请码注册','账号登录'].map((label,index) => <button key={label} type="button" disabled={!interactive || busy}
           aria-pressed={login === !!index} onClick={() => { setLogin(!!index); setNotice(''); }}>{label}</button>)}

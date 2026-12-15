@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { pilotAdminOverview } from '../../lib/portrait-v2/invite-admin.ts';
-import { getLikeness, saveLikeness } from '../../lib/portrait-v2/invite-feedback.ts';
+import { getLikeness, saveLikeness, getDelivery, saveDelivery } from '../../lib/portrait-v2/invite-feedback.ts';
 
 const now = Date.parse('2026-12-14T09:00:00+08:00');
 const since = now - 7 * 86400000;
@@ -98,4 +98,29 @@ test('the cutoff excludes late votes and distinguishes repeat feedback from diff
   raw.prepare('UPDATE assets SET created_at=? WHERE id=?').run(iso(now-2),'a');
   const repeat=(await pilotAdminOverview(db,now+1)).week.styles[0];
   assert.deepEqual([repeat.unliked,repeat.reviewers,repeat.negativeReviewers],[2,1,1]);
+});
+
+test('delivery is self-reported, editable by the owner only and never counted as a likeness vote', async t => {
+  const { db, raw, vote } = fixture(t);
+  const data = { owner:'pilot-alice', sessionId:'creation', sessionHash:'token', assetId:'a', now, decision:'missing' };
+  const read = () => getDelivery(db,data.owner,data.sessionId,data.assetId);
+  const totals = async () => {
+    const a = (await pilotAdminOverview(db,now)).accounts.find(x => x.handle === 'alice');
+    return [a.saved,a.liked,a.unliked,a.usable,a.unsuitable,a.missing];
+  };
+  assert.equal(await read(),null);
+  assert.deepEqual(await totals(),[2,0,0,0,0,0]);
+  for (const change of [{assetId:'b'}, {owner:'pilot-bob'}, {sessionId:'bad'}, {now:now+1}, {decision:'like'}])
+    assert.equal(await saveDelivery(db,{...data,...change}),null);
+  assert.equal(await saveDelivery(db,data),'missing');
+  assert.equal(await read(),'missing');
+  assert.equal(await getDelivery(db,'pilot-bob',data.sessionId,data.assetId),null);
+  assert.equal(await vote({decision:'like'}),'like');
+  assert.deepEqual(await totals(),[2,1,0,0,0,1]);
+  for (const decision of ['unsuitable','usable','usable']) assert.equal(await saveDelivery(db,{...data,decision}),decision);
+  assert.equal(await read(),'usable');
+  assert.deepEqual(await totals(),[2,1,0,1,0,0]);
+  assert.equal(raw.prepare('SELECT count(*) n FROM invite_pilot_usage').get().n,0);
+  raw.exec("UPDATE invite_pilot_accounts SET enabled=0");
+  assert.equal(await saveDelivery(db,data),null);
 });

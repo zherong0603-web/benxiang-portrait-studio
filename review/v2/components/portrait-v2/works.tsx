@@ -6,12 +6,12 @@ import { creationState, GatewayError } from '@/lib/portrait-v2/contract';
 import { makePortraitGateway, savePortraitDownload } from '@/lib/portrait-v2/gateway';
 import { Frame, StageTitle, ordinaryStyleLabel } from './presentation';
 
-type Props = { styles: V2Style[]; demo: boolean; pilot?: boolean; signedIn: boolean; signInHref: string };
+type Props = { styles: V2Style[]; demo: boolean; pilot?: boolean; ownerKey?: string | null; signedIn: boolean; signInHref: string };
 const workDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeZone: 'Asia/Shanghai' });
 const pendingLabel = { ready: '未开始', queued: '已排队', running: '生成中', saved: '已保存', unknown: '待核对', failed: '生成失败' };
 
-export default function V2Works({ styles, demo, pilot, signedIn, signInHref }: Props) {
-  const gateway = useMemo(() => makePortraitGateway(styles), [styles]);
+export default function V2Works({ styles, demo, pilot, ownerKey, signedIn, signInHref }: Props) {
+  const gateway = useMemo(() => makePortraitGateway(styles, { pilotOwner: pilot && ownerKey || undefined }), [styles, pilot, ownerKey]);
   const [works, setWorks] = useState<V2Work[]>([]);
   const [pending, setPending] = useState<V2Creation[]>([]);
   const [loading, setLoading] = useState(signedIn);

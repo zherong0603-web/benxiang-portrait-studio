@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from '@simplewebauthn/server';
 import { ApiError, body, json, run } from '@/lib/server';
-import { registerPilotPassword, reservePasswordAttempt, validPilotPassword, verifyPilotPassword } from '@/lib/portrait-v2/invite-password';
+import { inviteCodeClockSql, registerPilotPassword, reservePasswordAttempt, validPilotPassword, verifyPilotPassword } from '@/lib/portrait-v2/invite-password';
 import { generationCapability } from '@/lib/generation';
 import { isV2Style } from '@/lib/portrait-v2/contract';
 import {
@@ -59,10 +59,17 @@ async function authenticated(db: D1Database, userId: string) {
 export async function GET(request: Request) {
   return run(async () => {
     if (!invitePilotEnabled(env) || !env.DB) throw new ApiError(404, '找不到此页面');
-    const style = new URL(request.url).searchParams.get('style');
-    if (!isV2Style(style)) throw new ApiError(400, '请选择一个摄影风格');
+    const params = new URL(request.url).searchParams;
     const identity = await readPilotIdentity(env, request.headers.get('cookie'));
     if (!identity) throw new ApiError(401, '请先登录');
+    const pageOwner = request.headers.get('X-Portrait-Owner');
+    const checking = params.get('check') === 'owner';
+    if ((checking || pageOwner !== null) && pageOwner !== await pilotHash(identity.userId)) {
+      throw new ApiError(401, '账号已切换，请核对当前账号。');
+    }
+    if (checking) return new Response(null, { status: 204, headers: { 'Cache-Control': 'private, no-store' } });
+    const style = params.get('style');
+    if (!isV2Style(style)) throw new ApiError(400, '请选择一个摄影风格');
     const [capability, usage] = await Promise.all([
       generationCapability(env.DB, env, identity.userId), pilotUsage(env.DB, identity.userId),
     ]);
@@ -83,6 +90,10 @@ export async function POST(request: Request) {
     const bootstrapHash = env.PORTRAIT_INVITE_ADMIN_BOOTSTRAP_SHA256 ?? '';
     const input = await body(request);
     if (input.action === 'logout') {
+      const current = await readPilotIdentity(env, request.headers.get('cookie'));
+      if (!current || input.pageOwner !== await pilotHash(current.userId)) {
+        throw new ApiError(401, '账号已切换或已退出，请刷新页面确认。');
+      }
       await endPilotSession(db, request.headers.get('cookie'));
       const response = json({ ok: true });
       response.headers.set('Set-Cookie', pilotSetCookie(null));
@@ -114,9 +125,9 @@ export async function POST(request: Request) {
           .bind(codeHash, now + challengeLife, now).run();
       }
       const eligible = await db.prepare(`SELECT 1 FROM invite_pilot_codes c
-        WHERE c.hash=? AND c.revoked_at IS NULL AND c.expires_at>? AND (c.is_admin=0 OR c.hash=?)
+        WHERE c.hash=? AND c.revoked_at IS NULL AND c.expires_at>${inviteCodeClockSql} AND (c.is_admin=0 OR c.hash=?)
         AND NOT EXISTS (SELECT 1 FROM invite_pilot_accounts WHERE code_hash=c.hash)`)
-        .bind(codeHash, now, passwordRegister ? '' : bootstrapHash).first();
+        .bind(codeHash, passwordRegister ? '' : bootstrapHash).first();
       if (!eligible) throw new ApiError(400, '邀请码无效或已到期');
       if (await db.prepare('SELECT 1 FROM invite_pilot_accounts WHERE handle=?').bind(handle).first()) {
         throw new ApiError(409, '账号名已被占用，请换一个。邀请码可以继续用。');
@@ -148,9 +159,9 @@ export async function POST(request: Request) {
       const result = await db.prepare(`INSERT OR IGNORE INTO invite_pilot_accounts(
         id,code_hash,handle,quota_calls,credential_id,credential_key,sign_count,created_at,is_admin
         ) SELECT ?, hash, ?, CASE WHEN is_admin=1 THEN 0 ELSE quota_calls END, ?, ?, ?, ?, is_admin FROM invite_pilot_codes
-        WHERE hash=? AND expires_at>? AND revoked_at IS NULL AND (is_admin=0 OR hash=?)`)
+        WHERE hash=? AND expires_at>${inviteCodeClockSql} AND revoked_at IS NULL AND (is_admin=0 OR hash=?)`)
         .bind(pending.account_id, pending.handle, credential.id, toBase64URL(credential.publicKey), credential.counter,
-          now, pending.code_hash, Date.now(), bootstrapHash).run();
+          now, pending.code_hash, bootstrapHash).run();
       if (result.meta.changes !== 1) throw new ApiError(409, '邀请码已使用或账号名已被占用');
       return authenticated(db, pending.account_id);
     }

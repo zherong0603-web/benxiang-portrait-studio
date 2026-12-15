@@ -1,12 +1,13 @@
 'use client';
 
 import './invite-admin.css';
+import Link from 'next/link';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { GenerationBudget } from '@/lib/creation-contract';
 import { isP3Style } from '@/lib/portrait-v2/contract';
 import { Portrait } from './presentation';
 import type { AdminStyle, PilotAccountSummary, PilotCodeSummary, PilotWeek } from '@/lib/portrait-v2/invite-admin';
-import { pilotInvitePath } from '@/lib/portrait-v2/invite-sharing';
+import type { PilotCapacity } from '@/lib/portrait-v2/invite-capacity';
 
 const endpoint = '/api/invite-pilot/admin';
 
@@ -33,7 +34,7 @@ function Budget({ budget }: { budget?: GenerationBudget }) {
     {budget.remainingMicro < budget.perCallMicro && <p role="alert">全站预算已不足一次生成。个人还有次数也无法生成。</p>}
   </>;
 }
-type Overview = { styles: AdminStyle[]; accounts: PilotAccountSummary[]; codes: PilotCodeSummary[]; week: PilotWeek; budget?: GenerationBudget };
+type Overview = { capacity: PilotCapacity; styles: AdminStyle[]; accounts: PilotAccountSummary[]; codes: PilotCodeSummary[]; week: PilotWeek; budget?: GenerationBudget };
 
 async function read<T>(response: Response) {
   const result = await response.json() as T & { error?: string };
@@ -42,8 +43,8 @@ async function read<T>(response: Response) {
 }
 
 function accountProgress(row: PilotAccountSummary) {
-  if (row.saved) return '已保存 ' + row.saved + ' 张' + (row.used > row.saved ? '，另有 ' + (row.used - row.saved) + ' 次待核对' : '');
-  if (row.used) return '有用量，暂未见成片';
+  if (row.saved) return '在库 ' + row.saved + ' 张';
+  if (row.used) return '暂无在库成片，可能已删除';
   if (row.created) return '已建单，暂未见用量';
   return row.uploaded ? '已上传，暂未见创作' : '已注册，暂未见上传';
 }
@@ -57,7 +58,10 @@ export default function InviteAdmin({ initial, shareUrl, styleNames }: {
   initial: Overview; shareUrl: string | null; styleNames: Record<string, string>;
 }) {
   const [overview, setOverview] = useState(initial);
-  const { week, accounts, codes, styles } = overview;
+  const { week, accounts, codes, styles, capacity } = overview;
+  const confirmed = accounts.filter(row => row.usable > 0).length;
+  const reported = accounts.filter(row => row.usable + row.unsuitable + row.missing > 0).length;
+  const needsHelp = accounts.filter(row => row.missing > 0).length;
   const [now, setNow] = useState(week.until);
   const [codeFilter, setCodeFilter] = useState('全部');
   const history = codes.filter(code => codeFilter === '全部' || codeStatus(code, now) === codeFilter);
@@ -69,7 +73,7 @@ export default function InviteAdmin({ initial, shareUrl, styleNames }: {
   const matchingAccounts = overview.accounts.filter(account =>
     account.handle.toLowerCase().includes(query.trim().toLowerCase()) &&
     (progress === 'all' || (progress === 'check' && account.used > account.saved) ||
-      (progress === 'negative' && account.unliked > 0) || (progress === 'empty' && account.used >= account.quota)) &&
+      (progress === 'missing' && account.missing > 0) || (progress === 'negative' && account.unliked > 0) || (progress === 'empty' && account.used >= account.quota)) &&
     (accountStatus === 'all' || Boolean(account.enabled) === (accountStatus === 'enabled')),
   );
   const accountsByHandle = new Map(overview.accounts.map(account => [account.handle, account]));
@@ -83,10 +87,11 @@ export default function InviteAdmin({ initial, shareUrl, styleNames }: {
     if (!Number.isFinite(nextExpiry)) return;
     const timer = window.setTimeout(() => {
       setNow(nextExpiry);
+      setNotice('有邀请码已过期，点「刷新数据」核对可分配次数。');
       if (latest && latest.expiresAt <= nextExpiry) {
         setLatest(null);
         setShareText('');
-        setNotice('新邀请码已过期。');
+        setNotice('新邀请码已过期，点「刷新数据」核对可分配次数。');
       }
     }, Math.max(0, nextExpiry - now));
     return () => window.clearTimeout(timer);
@@ -103,7 +108,7 @@ export default function InviteAdmin({ initial, shareUrl, styleNames }: {
       setNotice('该邀请码已失效或已被使用，请核对记录。');
       return false;
     }
-    return true;
+    return fresh;
   }
 
   async function update(action: string, values: Record<string, unknown> = {}) {
@@ -115,11 +120,20 @@ export default function InviteAdmin({ initial, shareUrl, styleNames }: {
     let saved = false;
     try {
       if (action === 'refresh' || action === 'copy') {
-        if (!await reload()) return;
+        const fresh = await reload();
+        if (!fresh) return;
         if (action === 'refresh') { setNotice('数据已刷新。'); return; }
         if (!latest || !shareUrl) return;
+        if (!fresh.styles.some(style => style.visible)) {
+          setIssue('没有可拍的款式。请先上架一款，再分享邀请。');
+          return;
+        }
+        if (!fresh.capacity.configured || fresh.capacity.shortfallCalls > 0) {
+          setIssue('可用次数不足或未核实，暂时不能分享。请先核对全站费用。');
+          return;
+        }
         const message = [
-          '本相肖像工作室试用',
+          '来本相拍一张职业照。先看样片，选好后点「拍同款」，用下面的邀请码注册。',
           '链接：' + shareUrl,
           '邀请码：' + latest.code,
           '注册后有 ' + latest.quota + ' 次生成机会。请在 ' + when(latest.expiresAt) + '（北京时间）前注册。',
@@ -164,8 +178,8 @@ export default function InviteAdmin({ initial, shareUrl, styleNames }: {
   }
   return <div className="bx2-admin">
     <nav aria-label="试用管理分区">
-      <a href="#invite-users-heading">用户管理</a>
       <a href="#invite-create-heading">发邀请码</a>
+      <a href="#invite-users-heading">用户管理</a>
       <a href="#invite-history-heading">发码记录</a>
       <a href="#invite-styles">摄影风格</a>
       <a href="#invite-feedback">成片反馈</a>
@@ -181,11 +195,39 @@ export default function InviteAdmin({ initial, shareUrl, styleNames }: {
         <span>北京时间 {when(week.until)} <button className="bx2-quiet" disabled={busy} onClick={() => void update('refresh')}>刷新数据</button></span>
       </div>
       <dl className="bx2-ledger">
-        <div><dt>试用账号</dt><dd>{accounts.length} 个</dd></div>
+        <div><dt>还能分配</dt><dd>{capacity.configured ? capacity.availableCalls + ' 次' : '待核对'}</dd></div>
         <div><dt>待领取邀请码</dt><dd>{pending.length} 个</dd></div>
-        <div><dt>近 7 天新增账号</dt><dd>{week.newAccounts} 个</dd></div>
-        <div><dt>近 7 天保存成片</dt><dd>{week.saved} 张</dd></div>
+        <div><dt>试用账号</dt><dd>{accounts.length} 个</dd></div>
+        <div><dt>自报拿到且愿用</dt><dd>{confirmed} 个账号</dd></div>
       </dl>
+      <p className="bx2-caption">近 7 天新增 {week.newAccounts} 个账号，在库新作 {week.saved} 张。按全部在库作品统计，{reported} 个账号反馈了取图情况，{accounts.length - reported} 个暂无反馈。</p>
+      {needsHelp > 0 && <a className="bx2-quiet" href="#invite-users-heading" onClick={() => {
+        setProgress('missing'); setAccountStatus('all'); setQuery('');
+      }}>查看有作品未拿到的 {needsHelp} 个账号</a>}
+    </section>
+    <section className="bx2-index bx2-pilot-panel" aria-labelledby="invite-create-heading">
+      <h2 id="invite-create-heading">发邀请码</h2>
+      <p>一人一码，7 天内有效。请先保存新码，刷新或再次发码后无法找回。</p>
+      <p className="bx2-caption">全站剩余 {capacity.remainingCalls} 次，已为账号保留 {capacity.accountCalls} 次，待领码保留 {capacity.codeCalls} 次。</p>
+      {!styles.some(style => style.visible) && <p role="alert">请先上架一款摄影风格，再邀请朋友。</p>}
+      {!capacity.configured ? <p role="alert">还不能核对全站可用次数，暂停发码。</p>
+        : capacity.shortfallCalls > 0 ? <p role="alert">已分配次数超出可用量 {capacity.shortfallCalls} 次。{capacity.codeCalls ? '请撤销未用码或调低额度。' : '请核对账号剩余次数。'}</p>
+        : !capacity.availableCalls && <p role="status">{capacity.remainingCalls ? '可用次数已分完。' : '全站次数已用完，暂停发码。'}{capacity.codeCalls > 0 && '撤销未领取的码可以收回次数。'}</p>}
+      <form className="bx2-pilot-actions" onSubmit={saveQuota}>
+        <label>可生成次数 <input type="number" name="quota" min={1} max={Math.min(100, capacity.availableCalls || 1)}
+          key={capacity.availableCalls} disabled={!capacity.availableCalls || busy}
+          defaultValue={capacity.availableCalls ? Math.min(3, capacity.availableCalls) : ''} required /></label>
+        <button type="submit" className="bx2-primary" disabled={busy || !capacity.availableCalls || !styles.some(style => style.visible)}>生成一次性邀请码</button>
+      </form>
+      {latest && <div className="bx2-pane bx2-pilot-form">
+        <p>{shareUrl ? '把试用链接和邀请码一起发给朋友。' : '这个邀请码只在本机有效，请勿转发。'}有效期至 {when(latest.expiresAt)}。</p>
+        <label>新邀请码<input autoComplete="off" readOnly value={latest.code} onFocus={event => event.target.select()} /></label>
+        {shareUrl ? <>
+          <a href={shareUrl}>打开正式试用页</a>
+          <button type="button" className="bx2-secondary" disabled={busy || !capacity.configured || capacity.shortfallCalls > 0 || !styles.some(style => style.visible)} onClick={() => void update('copy')}>复制链接和邀请码</button>
+          {shareText && <label>试用邀请<textarea readOnly rows={5} value={shareText} onFocus={event => event.target.select()} /></label>}
+        </> : <Link href="/" prefetch={false}>在本机打开试用页</Link>}
+      </div>}
     </section>
     <section className="bx2-index bx2-pilot-panel" aria-labelledby="invite-users-heading">
       <div className="bx2-admin-heading">
@@ -198,7 +240,7 @@ export default function InviteAdmin({ initial, shareUrl, styleNames }: {
           <option value="all">全部</option><option value="enabled">启用</option><option value="disabled">停用</option>
         </select></label>
         <label>跟进事项<select value={progress} onChange={event => setProgress(event.target.value)}>
-          <option value="all">全部</option><option value="check">占用次数多于成片</option>
+          <option value="all">全部</option><option value="missing">还没拿到照片</option><option value="check">占用次数多于成片</option>
           <option value="negative">收到不像我反馈</option><option value="empty">没有剩余次数</option>
         </select></label>
         <button className="bx2-secondary" type="button" onClick={() => { setQuery(''); setAccountStatus('all'); setProgress('all'); }}>重置筛选</button>
@@ -212,7 +254,12 @@ export default function InviteAdmin({ initial, shareUrl, styleNames }: {
             <td role="cell"><span className="bx2-pilot-field" aria-hidden="true">状态</span><span className="bx2-admin-status" data-enabled={Boolean(account.enabled)}>{account.enabled ? '启用' : '停用'}</span></td>
             <td role="cell"><span className="bx2-pilot-field" aria-hidden="true">个人剩余次数</span>{Math.max(0, account.quota - account.used)} 次 <small>已占用 {account.used} 次</small></td>
             <td role="cell"><span className="bx2-pilot-field" aria-hidden="true">进度与评价</span>
-              <div>{accountProgress(account)}{account.saved > 0 && <small>{votes(account.liked, account.unliked, account.saved)}</small>}</div>
+              <div>{accountProgress(account)}{account.saved > 0 && <>
+                <small>{votes(account.liked, account.unliked, account.saved)}</small>
+                <small>{account.usable + account.unsuitable + account.missing
+                  ? '拿到愿用 ' + account.usable + '，暂不用 ' + account.unsuitable + '，未拿到 ' + account.missing
+                  : '尚无取图反馈'}</small>
+              </>}</div>
             </td>
             <td role="cell" className="bx2-pilot-controls">
               <details>
@@ -223,6 +270,7 @@ export default function InviteAdmin({ initial, shareUrl, styleNames }: {
                     defaultValue={account.quota} key={account.quota} required /></label>
                   <button className="bx2-secondary" disabled={busy}>保存额度</button>
                 </form>
+                <p className="bx2-caption">停用保留剩余次数。调低总次数可释放未用额度。</p>
                 <button type="button" className="bx2-secondary" disabled={busy} onClick={() => void update('enabled', { id: account.id, enabled: !account.enabled })}>
                   {account.enabled ? '停用账号' : '重新启用'}
                 </button>
@@ -230,23 +278,6 @@ export default function InviteAdmin({ initial, shareUrl, styleNames }: {
             </td>
           </tr>)}</tbody>
         </table>
-      </div>}
-    </section>
-    <section className="bx2-index bx2-pilot-panel" aria-labelledby="invite-create-heading">
-      <h2 id="invite-create-heading">发邀请码</h2>
-      <p>每个码限一个账号注册，7 天有效。新码仅在本页显示，刷新或再次发码前请先保存。</p>
-      <form className="bx2-pilot-actions" onSubmit={saveQuota}>
-        <label>可生成次数 <input type="number" name="quota" min={1} max={100} defaultValue={3} required /></label>
-        <button type="submit" className="bx2-primary" disabled={busy}>生成一次性邀请码</button>
-      </form>
-      {latest && <div className="bx2-pane bx2-pilot-form">
-        <p>{shareUrl ? '把试用链接和邀请码一起发给朋友。' : '这个邀请码只在本机有效，请勿转发。'}有效期至 {when(latest.expiresAt)}。</p>
-        <label>新邀请码<input autoComplete="off" readOnly value={latest.code} onFocus={event => event.target.select()} /></label>
-        {shareUrl ? <>
-          <a href={shareUrl}>打开正式试用页</a>
-          <button type="button" className="bx2-secondary" onClick={() => void update('copy')}>复制链接和邀请码</button>
-          {shareText && <label>试用邀请<textarea readOnly rows={5} value={shareText} onFocus={event => event.target.select()} /></label>}
-        </> : <a href={pilotInvitePath}>在本机打开试用页</a>}
       </div>}
     </section>
     <section className="bx2-index bx2-pilot-panel" aria-labelledby="invite-history-heading">
@@ -299,7 +330,7 @@ export default function InviteAdmin({ initial, shareUrl, styleNames }: {
         <span>{styles.find(item => item.id === style.styleId)?.name ?? styleNames[style.styleId] ?? '历史款 ' + style.styleId} · {style.saved} 张 · {votes(style.liked, style.unliked, style.saved)}</span>
         <span>{style.reviewers} 个账号评价，其中 {style.negativeReviewers} 个选过不像我</span>
       </li>)}</ul>
-      <p className="bx2-caption">仅统计近 7 天保存且仍在库的试用成片。每张只计一次，未评价不计入像我比例。</p>
+      <p className="bx2-caption">取图情况由本人填写，按仍在库的作品统计。以上款式只统计近 7 天保存且仍在库的成片。每张只计一次，未评价不计入像我比例。</p>
     </section>
     <section className="bx2-index bx2-pilot-panel" aria-labelledby="invite-costs">
       <h2 id="invite-costs">全站费用</h2>

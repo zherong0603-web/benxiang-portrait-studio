@@ -1,3 +1,4 @@
+import { recheckPilotOwner } from './pilot-session';
 import { normalizePortraitUpload } from '../upload-normalization';
 import type { GenerationCapability, GenerationCost } from '../creation-contract';
 import {
@@ -94,10 +95,12 @@ export function makePortraitGateway(styles: readonly V2Style[], options: Options
     let response: Response;
     try {
       const headers = new Headers(init.headers); headers.set('Accept', accept);
+      if (options.pilotOwner) headers.set('X-Portrait-Owner', options.pilotOwner);
       response = await send(path, { method: 'GET', ...init, headers, credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
     } catch {
       throw new GatewayError(0, uncertainOnNetwork ? '连接已中断，暂不能确认结果。请先核对已有记录。' : '没有连上工作室。请检查连接后再查看。', uncertainOnNetwork);
     }
+    if (options.pilotOwner && response.status === 401) recheckPilotOwner();
     if (!response.ok) throw new GatewayError(response.status, statusText[response.status] ?? '暂时不能完成这项操作，请核对记录。', uncertainOnNetwork && (response.status >= 500 || response.status === 409));
     return response;
   }
@@ -124,6 +127,8 @@ export function makePortraitGateway(styles: readonly V2Style[], options: Options
     if (!response.headers.get('content-type')?.startsWith('text/event-stream') || !response.body) throw unknown();
     const reader = response.body.getReader(), decoder = new TextDecoder();
     let buffer = '';
+    let notStarted: GatewayError | undefined;
+    let conflictingEvidence = false;
     try {
       for (;;) {
         const next = await reader.read();
@@ -139,16 +144,34 @@ export function makePortraitGateway(styles: readonly V2Style[], options: Options
           const event = row(JSON.parse(raw));
           if (event?.type === 'session' || event?.type === 'done') {
             const state = idMatches(event.session, id); update(state);
+            const costs = row(event.session)?.costs;
+            if (state.results.length || !['ready', 'queued'].includes(state.status) ||
+                state.slots.some(slot => !['ready', 'queued'].includes(slot.status)) ||
+                (costs !== undefined && (!Array.isArray(costs) || costs.some(value => row(value)?.reservedMicro !== 0)))) {
+              conflictingEvidence = true;
+            }
             if (event.type === 'done') {
               if (!state.results.length) throw unknown();
               return state;
             }
+          } else if (event?.type === 'not-started' && options.pilotOwner && !recovery) {
+            const state = idMatches(event.session, id);
+            const rawSession = row(event.session);
+            const costs = rawSession?.costs;
+            if (conflictingEvidence || row(list(rawSession?.slots)[0])?.attemptId !== null ||
+                (costs !== undefined && (!Array.isArray(costs) || costs.length)) ||
+                state.status !== 'ready' || state.slots.length !== 1 || state.slots[0].id !== row(payload)?.slotId ||
+                state.slots[0].attemptId || state.slots[0].status !== 'ready' || state.results.length || state.costs.length) throw unknown();
+            update(state);
+            notStarted = new GatewayError(429, '这次没有开始，也没扣次数。照片已保留，稍后请重新勾选并确认。');
+            throw notStarted;
           } else if (event?.type === 'error') throw unknown();
-          else if (event?.type !== 'cost') throw unknown();
+          else if (event?.type === 'cost') conflictingEvidence = true;
+          else throw unknown();
         }
         if (buffer.length > 1024 * 1024 || next.done) throw unknown();
       }
-    } catch { throw unknown(); }
+    } catch { throw notStarted ?? unknown(); }
     finally { try { await reader.cancel(); } catch { /* Preserve the primary result or failure. */ } reader.releaseLock(); }
   }
 
@@ -161,8 +184,7 @@ export function makePortraitGateway(styles: readonly V2Style[], options: Options
       try { normalized = await normalize(file); } catch { throw new GatewayError(400, '照片无法读取，请换一张清楚的 JPG、PNG 或 WebP 文件。'); }
       const data = new FormData();
       data.append('file', normalized); data.append('consentVersion', consentVersion);
-      const headers = options.pilotOwner ? { 'X-Portrait-Owner': options.pilotOwner } : undefined;
-      const response = row((await json('/api/studio', { method: 'POST', body: data, headers })).photo);
+      const response = row((await json('/api/studio', { method: 'POST', body: data })).photo);
       if (!response || !isCreationId(response.id) || response.url !== assetPath(response.id)) throw new GatewayError(502, '未收到照片保存确认。');
       return { id: response.id, name: str(response.name) || file.name, url: assetPath(response.id), role: 'angle' };
     },
@@ -188,13 +210,16 @@ export function makePortraitGateway(styles: readonly V2Style[], options: Options
       return execute(id, { slotId: needId(slotId, '位置'), recoverOnly: true }, update, true);
     },
     async listWorks(signal) {
-      const [creations, archive] = await Promise.all([json('/api/creations' + readonlyQuery, { signal }), json('/api/studio' + readonlyQuery, { signal })]);
+      const [creations, archive] = await Promise.all([
+        json('/api/creations' + readonlyQuery + (options.pilotOwner ? '&library=1' : ''), { signal }),
+        options.pilotOwner ? { jobs: [] } : json('/api/studio' + readonlyQuery, { signal }),
+      ]);
       const sessions = list(creations.sessions).map(toSession);
       const byId = new Map<string, V2Work>();
       for (const session of sessions) for (const result of session.results) {
         byId.set(result.id, { ...result, label: styleLabel(session.slots.find((slot) => slot.id === result.slotId)?.styleId ?? session.styleIds[0]), sessionId: session.id, createdAt: session.createdAt });
       }
-      for (const value of list(archive.jobs)) {
+      for (const value of list(options.pilotOwner ? creations.jobs : archive.jobs)) {
         const job = row(value);
         if (!job || !isCreationId(job.id)) continue;
         for (const value of list(job.results)) {

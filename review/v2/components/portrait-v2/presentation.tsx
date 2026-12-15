@@ -14,12 +14,12 @@ const steps: { key: ProgressStep; label: string }[] = [
 
 export function Frame({ theme, children, step, design, demo, pilot, works, publicLanding, guest, admin, localInvitePreview }: { theme: Theme; children: ReactNode; step?: ProgressStep; design: boolean; demo: boolean; pilot?: boolean; works?: boolean; publicLanding?: boolean; guest?: boolean; admin?: boolean; localInvitePreview?: boolean }) {
   const brandHref = admin ? '/experience-v2/admin' : publicLanding || guest || pilot ? '/' : design ? home + '/design/' + theme : home;
-  return <div className={publicLanding || guest || (pilot && !admin) ? "bx2 bx2-studio" : "bx2"} data-theme={theme}>
+  return <div className={publicLanding || guest || pilot || admin ? "bx2 bx2-studio" : "bx2"} data-theme={theme}>
     <a className="bx2-skip" href="#bx2-main">跳至主要内容</a>
     {localInvitePreview && <p className="bx2-ribbon">仅供本机测试 · 正式站无法使用这里发出的邀请码</p>}
     {(design || demo) && <div className="bx2-ribbon">{design ? '设计预览 · 仅展示交互，不连接生成服务' : '本地体验 · 合成测试，不会真实生成或扣费'}</div>}
     <header className="bx2-mast bx2-wrap">
-      <a className="bx2-brand" href={brandHref} aria-label="本相肖像工作室首页" translate="no">{(publicLanding || guest || (pilot && !admin)) && <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true" fill="none" stroke="var(--accent)" strokeWidth="2.5"><path d="M2 10V2h8m8 0h8v8m0 8v8h-8m-8 0H2v-8"/><circle cx="14" cy="14" r="6" fill="var(--accent)" /></svg>}<span className="bx2-mark" aria-hidden="true">本相</span><span>肖像工作室</span></a>
+      <a className="bx2-brand" href={brandHref} aria-label="本相肖像工作室首页" translate="no">{(publicLanding || guest || pilot || admin) && <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true" fill="none" stroke="var(--accent)" strokeWidth="2.5"><path d="M2 10V2h8m8 0h8v8m0 8v8h-8m-8 0H2v-8"/><circle cx="14" cy="14" r="6" fill="var(--accent)" /></svg>}<span className="bx2-mark" aria-hidden="true">本相</span><span>肖像工作室</span></a>
       {publicLanding && !pilot ? <nav aria-label="工作室导航"><a className="bx2-nav" href="/experience-v2/invite?mode=login">登录</a><a className="bx2-secondary" href="/experience-v2/invite">我有邀请码</a></nav>
         : guest ? <nav aria-label="工作室导航"><a className="bx2-nav" href="/#new-samples">看样片</a></nav>
         : !design && !admin && <nav aria-label="工作室导航"><a className="bx2-nav" href={works ? home : home + '/works'}>{works ? '开始创作' : '我的作品'}</a>{pilot && <a className="bx2-nav bx2-pilot-account" href="/experience-v2/invite">我的账号</a>}</nav>}

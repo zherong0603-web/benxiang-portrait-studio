@@ -2,7 +2,7 @@ import type { V2Style } from './contract';
 
 export type PilotAccountSummary = {
   id: string; handle: string; quota: number; used: number; saved: number; enabled: number;
-  uploaded: number; created: number; liked: number; unliked: number;
+  uploaded: number; created: number; usable: number; unsuitable: number; missing: number; liked: number; unliked: number;
   createdAt: number; lastLoginAt: number | null;
 };
 
@@ -31,12 +31,19 @@ export async function pilotAdminOverview(db: D1Database, until = Date.now()) {
       (SELECT COUNT(*) FROM invite_pilot_usage WHERE account_id=a.id) used,
       EXISTS(SELECT 1 FROM assets WHERE owner_id=a.id AND kind='reference') uploaded,
       EXISTS(SELECT 1 FROM portrait_sessions WHERE owner_id=a.id) created,
+      COALESCE(v.usable,0) usable, COALESCE(v.unsuitable,0) unsuitable, COALESCE(v.missing,0) missing,
       COALESCE(v.saved,0) saved, COALESCE(v.liked,0) liked, COALESCE(v.unliked,0) unliked
       FROM invite_pilot_accounts a LEFT JOIN (
-        SELECT e.owner_id, COUNT(*) saved, COUNT(CASE WHEN r.decision='like' THEN 1 END) liked,
+        SELECT e.owner_id, COUNT(*) saved,
+          COUNT(CASE WHEN d.decision='usable' THEN 1 END) usable,
+          COUNT(CASE WHEN d.decision='unsuitable' THEN 1 END) unsuitable,
+          COUNT(CASE WHEN d.decision='missing' THEN 1 END) missing,
+          COUNT(CASE WHEN r.decision='like' THEN 1 END) liked,
           COUNT(CASE WHEN r.decision='unlike' THEN 1 END) unliked
         FROM generation_evidence e LEFT JOIN portrait_quality_reviews r
           ON r.id='pilot-likeness:' || e.asset_id AND r.owner_id=e.owner_id AND r.asset_id=e.asset_id
+        LEFT JOIN portrait_quality_reviews d
+          ON d.id='pilot-delivery:' || e.asset_id AND d.owner_id=e.owner_id AND d.asset_id=e.asset_id
         GROUP BY e.owner_id
       ) v ON v.owner_id=a.id WHERE a.is_admin=0 ORDER BY a.created_at DESC`).all<PilotAccountSummary>(),
     db.prepare(`SELECT c.hash id, c.quota_calls quota, c.created_at createdAt, c.expires_at expiresAt, c.revoked_at revokedAt, a.handle account

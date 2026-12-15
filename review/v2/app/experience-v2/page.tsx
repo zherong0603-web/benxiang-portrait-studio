@@ -1,3 +1,4 @@
+import { PilotBoundary } from '@/components/portrait-v2/pilot-boundary';
 import PortraitV2 from '@/components/portrait-v2/experience';
 import { isCreationId, isV2Style } from '@/lib/portrait-v2/contract';
 import { portraitV2Page } from '@/lib/portrait-v2/server';
@@ -9,5 +10,5 @@ export default async function ExperienceV2({ searchParams }: { searchParams: Pro
   const resultId = id && isCreationId(asset) ? asset : undefined;
   const styleId = !id && isV2Style(style) ? style : undefined;
   const page = await portraitV2Page('/experience-v2' + (id ? '?session=' + id + (resultId ? '&asset=' + resultId : '') : styleId ? '?style=' + styleId : ''));
-  return <PortraitV2 {...page} startSessionId={id} startAssetId={resultId} startStyleId={page.styles.some(item => item.id === styleId) ? styleId : undefined} />;
+  return <PilotBoundary owner={page.pilot ? page.ownerKey : null}><PortraitV2 {...page} startSessionId={id} startAssetId={resultId} startStyleId={page.styles.some(item => item.id === styleId) ? styleId : undefined} /></PilotBoundary>;
 }

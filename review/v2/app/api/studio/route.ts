@@ -1,6 +1,6 @@
 import {env} from 'cloudflare:workers';
 import {generationCapability} from '@/lib/generation';
-import {isInvitePilot,pilotHash} from '@/lib/portrait-v2/invite-pilot';
+import {isInvitePilot} from '@/lib/portrait-v2/invite-pilot';
 import {publicJob} from '@/lib/public-portrait';
 import {context,portraitReadContext,readOnlyPortraitRequest,json,run,newJob,hydratedJob,imageUpload,assetUrl,ApiError,body} from '@/lib/server';
 import {anonymizeOrdersForOwner} from '@/lib/commerce';
@@ -22,11 +22,11 @@ export async function GET(request:Request){return run(async()=>{
 })}
 
 export async function POST(request:Request){return run(async()=>{
- const {db,bucket,owner}=await context(request,true);
- if(!request.headers.get('content-type')?.startsWith('multipart/form-data'))return json({job:publicJob(await newJob(db,owner,await body(request)))},201);
+ const upload=!!request.headers.get('content-type')?.startsWith('multipart/form-data');
+ const {db,bucket,owner}=await context(request,true,{requirePageOwner:upload});
+ if(!upload)return json({job:publicJob(await newJob(db,owner,await body(request)))},201);
  // A second tab can change the signed-in account while a photo is being picked.
  if(isInvitePilot(env)){
-  if(request.headers.get('X-Portrait-Owner')!==await pilotHash(owner))throw new ApiError(401,'账号已切换，请重新登录');
   if(!(await generationCapability(db,env,owner)).configured)throw new ApiError(403,'暂时不能生成，未保存照片');
  }
  const a=await imageUpload(request,bucket,owner,owner,db);
@@ -43,7 +43,7 @@ export async function POST(request:Request){return run(async()=>{
 })}
 
 export async function DELETE(request:Request){return run(async()=>{
- const {db,bucket,owner}=await context(request,true),input=await body(request);
+ const {db,bucket,owner}=await context(request,true,{requirePageOwner:true}),input=await body(request);
  if(input.confirm!=='DELETE_ALL')throw new ApiError(400,'请确认删除全部数据');
  const token=crypto.randomUUID(),timestamp=new Date().toISOString();
  const locked=await db.prepare('INSERT OR IGNORE INTO privacy_locks (owner_id,token,created_at) VALUES (?,?,?)').bind(owner,token,timestamp).run();

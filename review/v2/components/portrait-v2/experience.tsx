@@ -1,5 +1,6 @@
 'use client';
 
+import { recheckPilotOwner } from '@/lib/portrait-v2/pilot-session';
 import { useInteractive } from './use-interactive';
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -12,13 +13,53 @@ import { makePrototype } from '@/lib/portrait-v2/prototype';
 import { makePortraitGateway, savePortraitDownload } from '@/lib/portrait-v2/gateway';
 import { Frame, Home, Portrait, StageTitle, StyleChoice } from './presentation';
 
-async function requestFeedback(url: string, signal: AbortSignal, init?: RequestInit): Promise<V2Decision | null> {
+import type { Delivery } from '@/lib/portrait-v2/invite-feedback';
+
+const deliveryLabels = { usable: '拿到了，愿意用', unsuitable: '拿到了，暂时不用', missing: '还没拿到' };
+
+function DeliveryFeedback({ sessionId, assetId, initial }: { sessionId: string; assetId: string; initial: Delivery | null }) {
+  const [answer, setAnswer] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function report(delivery: Delivery) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 8000);
+    try {
+      const response = await fetch('/api/invite-pilot/feedback', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
+        body: JSON.stringify({ sessionId, assetId, delivery }),
+      });
+      if (response.status === 401) { recheckPilotOwner(); return setError('登录已过期，请重新登录。'); }
+      if (!response.ok || (await response.json() as {delivery?: unknown}).delivery !== delivery) throw new Error();
+      setAnswer(delivery);
+    } catch { setError('暂时无法确认，请刷新后核对。下载不受影响。'); }
+    finally { clearTimeout(timer); setBusy(false); }
+  }
+  return <details className="bx2-delivery">
+    <summary>{answer ? '取图反馈 · ' + deliveryLabels[answer] : '拿到原图了吗？'}</summary>
+    <p className="bx2-caption">下载后能打开这张照片吗？邀请人能看到你的回答。可跳过，也可以修改。</p>
+    <div className="bx2-filters">{(Object.keys(deliveryLabels) as Delivery[]).map(value =>
+      <button type="button" key={value} aria-pressed={answer === value} disabled={busy}
+        onClick={() => void report(value)}>{deliveryLabels[value]}</button>)}</div>
+    {error && <p role="alert">{error}</p>}
+    {answer && <p role="status">{answer === 'missing' ? '已记录，管理员可查看。可在浏览器里登录原账号，打开「我的作品」再下载，不占次数。' : '已记录取图反馈。'}</p>}
+  </details>;
+}
+
+async function requestFeedback(url: string, signal: AbortSignal, init?: RequestInit) {
   const response = await fetch(url, { ...init, cache: 'no-store', signal });
-  if (response.status === 401) throw new GatewayError(401, '登录已过期。请重新登录查看这张作品。');
+  if (response.status === 401) { recheckPilotOwner(); throw new GatewayError(401, '登录已过期。请重新登录查看这张作品。'); }
   const reply: unknown = response.ok ? await response.json() : null;
   if (!reply || typeof reply !== 'object' || !('decision' in reply)) throw new Error();
   const value = reply.decision;
-  if (value === 'like' || value === 'unlike' || (value === null && !init)) return value;
+  const delivery = 'delivery' in reply ? reply.delivery : null;
+  if (delivery !== null && delivery !== 'usable' && delivery !== 'unsuitable' && delivery !== 'missing') throw new Error();
+  if (value === 'like' || value === 'unlike' || (value === null && !init)) {
+    return { decision: value as V2Decision | null, delivery: delivery as Delivery | null };
+  }
   throw new Error();
 }
 
@@ -109,7 +150,7 @@ export default function PortraitV2(props: Props) {
   const pendingJSON = useSyncExternalStore(observeStorage, () => read(draftStore), () => null);
   const pending = useMemo(() => pendingDraft(pendingJSON), [pendingJSON]);
   const [vote, setVote] = useState<{
-    key: string; decision: V2Decision | null; state: 'ready' | 'sending' | 'error';
+    key: string; decision: V2Decision | null; delivery: Delivery | null; state: 'ready' | 'sending' | 'error';
   } | null>(null);
   const [prototypeFeedback, setPrototypeFeedback] = useState<V2Decision | null>(null);
   const [notice, setNotice] = useState('');
@@ -189,12 +230,12 @@ export default function PortraitV2(props: Props) {
     const params = new URLSearchParams({ session: activeId, asset: resultId });
     let active = true;
     const timer = setTimeout(() => abort.abort(), 8000);
-    void requestFeedback('/api/invite-pilot/feedback?' + params, abort.signal).then(decision => {
-      if (active) setVote({ key: voteKey, state: 'ready', decision });
+    void requestFeedback('/api/invite-pilot/feedback?' + params, abort.signal).then(feedback => {
+      if (active) setVote({ key: voteKey, state: 'ready', ...feedback });
     }).catch((error: unknown) => {
       if (!active) return;
       if (error instanceof GatewayError && error.status === 401) { setRequiresLogin(true); setIssue(error.message); return; }
-      setVote({ key: voteKey, state: 'error', decision: null });
+      setVote({ key: voteKey, state: 'error', decision: null, delivery: null });
     }).finally(() => clearTimeout(timer));
     return () => { active = false; clearTimeout(timer); abort.abort(); };
   }, [activeId, resultId, voteKey, requiresLogin]);
@@ -206,9 +247,10 @@ export default function PortraitV2(props: Props) {
       abort.abort();
       setTrialCheck({ key: trialKey, status: 'unknown' });
     }, 10000);
-    void fetch('/api/invite-pilot/auth?style=' + styleId, { signal: abort.signal, cache: 'no-store' })
+    void fetch('/api/invite-pilot/auth?style=' + styleId, { signal: abort.signal, cache: 'no-store',
+      headers: ownerKey ? { 'X-Portrait-Owner': ownerKey } : undefined })
       .then((response) => {
-        if (response.status === 401 && !abort.signal.aborted) setRequiresLogin(true);
+        if (response.status === 401 && !abort.signal.aborted) { recheckPilotOwner(); setRequiresLogin(true); }
         return response.ok ? response.json() : null;
       })
       .then((reply) => {
@@ -221,7 +263,7 @@ export default function PortraitV2(props: Props) {
         if (!abort.signal.aborted) setTrialCheck({ key: trialKey, status: 'unknown' });
       }).finally(() => clearTimeout(timeout));
     return () => { clearTimeout(timeout); abort.abort(); };
-  }, [pilot, trialKey, requiresLogin, signedIn, styleId]);
+  }, [pilot, trialKey, requiresLogin, signedIn, styleId, ownerKey]);
 
   async function perform(label: string, operation: () => Promise<void>, area: 'general' | 'file' = 'general') {
     if (lock.current) return;
@@ -371,14 +413,14 @@ export default function PortraitV2(props: Props) {
     if (design) { setPrototypeFeedback(decision); return; }
     if (pilot) {
       if (!voteKey || !currentVote || currentVote.decision || currentVote.state === 'sending') return;
-      setVote({ key: voteKey, state: 'sending', decision: null });
+      setVote({ ...currentVote, state: 'sending' });
       const abort = new AbortController();
       const timer = setTimeout(() => abort.abort(), 8000);
       void requestFeedback('/api/invite-pilot/feedback', abort.signal, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId: activeId, assetId: result.id, decision }),
       }).then(saved => {
-        setVote(prev => prev?.key === voteKey ? { ...prev, state: 'ready', decision: saved } : prev);
+        setVote(prev => prev?.key === voteKey ? { ...prev, state: 'ready', decision: saved.decision } : prev);
       }).catch((error: unknown) => {
         if (error instanceof GatewayError && error.status === 401) { setRequiresLogin(true); setIssue(error.message); return; }
         setVote(prev => prev?.key === voteKey ? { ...prev, state: 'error' } : prev);
@@ -474,6 +516,8 @@ export default function PortraitV2(props: Props) {
                 : <p role="status">{trialStatus === 'unavailable' ? '暂时不能生成。你可以先下载这张。' : trialStatus === 'unknown' ? '暂时无法查看试用次数，可以刷新后再看。' : '正在查看试用次数…'}</p>}
             </>}
           </div>
+          {pilot && currentVote && !requiresLogin && <DeliveryFeedback key={result.id}
+            sessionId={creation.id} assetId={result.id} initial={currentVote.delivery} />}
           {pilot && <a className="bx2-quiet" href="/experience-v2/works">返回我的作品</a>}
           {creation.costs.length > 0 && <p className="bx2-caption">{pilot
             ? '本次已使用 1 次试用机会。'

@@ -1,5 +1,10 @@
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 
+// Issuance, capacity and both registration paths must compare expiry against
+// the database clock at execution. A pre-bound worker timestamp can arrive late.
+// SQLite fixes 'now' for the statement. Combine epoch seconds and milliseconds.
+export const inviteCodeClockSql = "CAST(strftime('%s','now') || substr(strftime('%f','now'),4) AS INTEGER)";
+
 // The colon excludes these IDs from the base64url WebAuthn credential namespace.
 // v1 uses the same scrypt parameters as the separate admin login.
 const prefix = 'scrypt-v1:';
@@ -31,8 +36,8 @@ export async function registerPilotPassword(db: D1Database, handle: string, code
   const result = await db.prepare(`INSERT OR IGNORE INTO invite_pilot_accounts(
     id,code_hash,handle,quota_calls,credential_id,credential_key,sign_count,created_at,is_admin)
     SELECT ?,hash,?,quota_calls,?,?,0,?,0 FROM invite_pilot_codes
-    WHERE hash=? AND expires_at>? AND revoked_at IS NULL AND is_admin=0`)
-    .bind(id, handle, prefix + salt.toString('hex'), verifier.toString('hex'), now, codeHash, now).run();
+    WHERE hash=? AND expires_at>${inviteCodeClockSql} AND revoked_at IS NULL AND is_admin=0`)
+    .bind(id, handle, prefix + salt.toString('hex'), verifier.toString('hex'), now, codeHash).run();
   return result.meta.changes === 1 ? id : null;
 }
 
